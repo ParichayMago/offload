@@ -63,6 +63,7 @@ internal static class Report
             return;
 
         var widest = days.Max(g => Files(g.Count()).Length);
+        var longestName = days.Max(g => g.First().Folder.Length);
 
         foreach (var day in days)
         {
@@ -77,7 +78,8 @@ internal static class Report
             Add(Outcome.Copied, "copied");
             Add(Outcome.AlreadyArchived, "already in the archive");
             Add(Outcome.Failed, "FAILED");
-            output.WriteLine($"  {Archiver.DayFolderName(day.Key)}   {Files(day.Count()).PadLeft(widest)}   {string.Join(", ", parts)}");
+            output.WriteLine(
+                $"  {day.First().Folder.PadRight(longestName)}   {Files(day.Count()).PadLeft(widest)}   {string.Join(", ", parts)}");
         }
     }
 
@@ -129,6 +131,7 @@ internal static class Report
         {
             var source = result.Source;
             Day = result.Day;
+            Folder = result.Folder;
             CardName = source.ArchiveName("");
             ArchiveName = Path.GetFileName(result.ArchivePath!);
 
@@ -151,7 +154,7 @@ internal static class Report
         public string ArchiveName { get; }
         public long? Number { get; }
         public (DateOnly, string, int, string, string, string) Series { get; }
-        public string Folder => Archiver.DayFolderName(Day);
+        public string Folder { get; }
     }
 
     private static void WriteLeftBehind(TextWriter output, IReadOnlyList<CardFile> leftBehind)

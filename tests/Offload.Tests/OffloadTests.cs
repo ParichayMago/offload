@@ -452,6 +452,88 @@ public sealed class OffloadTests : IDisposable
         Assert.Equal(jpeg, File.ReadAllBytes(_box.InArchive("2026-06-13", "IMG_0001-2.JPG")));
     }
 
+    [Theory]
+    [InlineData("2026-06-13 Hartley wedding")]
+    [InlineData("2026-06-13_Hartley")]
+    [InlineData("2026-06-13-hartley-wedding")]
+    public void A_folder_whose_name_starts_with_the_date_is_that_days_folder(string folder)
+    {
+        var dragged = _box.OnCard("DCIM/100CANON/IMG_0001.JPG", Saturday);
+        var fresh = _box.OnCard("DCIM/100CANON/IMG_0002.JPG", Saturday);
+        _box.OnCard("DCIM/100CANON/IMG_0003.JPG", Sunday);
+        Sandbox.Put(_box.InArchive(folder, "IMG_0001.JPG"), Saturday, dragged);
+
+        var (exitCode, output) = _box.Offload("--day-starts", "00:00");
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains(
+            $"  {folder}   2 files   1 copied, 1 already in the archive" + Environment.NewLine +
+            $"  {"2026-06-14".PadRight(folder.Length)}    1 file   1 copied" + Environment.NewLine,
+            output);
+        Assert.Contains("SAFE TO FORMAT", output);
+        Assert.Equal(
+            new[] { "2026-06-14/IMG_0003.JPG", $"{folder}/IMG_0001.JPG", $"{folder}/IMG_0002.JPG" }.Order(StringComparer.Ordinal),
+            _box.ArchiveListing());
+        Assert.Equal(fresh, File.ReadAllBytes(_box.InArchive(folder, "IMG_0002.JPG")));
+        Assert.Equal(2, File.ReadAllLines(_box.InArchive(folder, "checksums.sha256")).Length);
+    }
+
+    [Fact]
+    public void A_day_folder_given_a_longer_name_afterwards_is_still_that_days_folder()
+    {
+        _box.OnCard("DCIM/IMG_0001.JPG", Saturday);
+        _box.Offload();
+        Directory.Move(_box.InArchive("2026-06-13"), _box.InArchive("2026-06-13 Hartley wedding"));
+        _box.OnCard("DCIM/IMG_0002.JPG", Saturday);
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("1 copied, 1 already in the archive", output);
+        Assert.DoesNotContain("CHECK YOUR ARCHIVE", output);
+        Assert.Equal(
+            new[] { "2026-06-13 Hartley wedding/IMG_0001.JPG", "2026-06-13 Hartley wedding/IMG_0002.JPG" },
+            _box.ArchiveListing());
+    }
+
+    [Fact]
+    public void Two_folders_starting_with_the_same_date_stop_the_run_before_anything_is_copied()
+    {
+        _box.OnCard("DCIM/IMG_0001.JPG", Saturday);
+        _box.OnCard("DCIM/IMG_0002.JPG", Sunday);
+        Directory.CreateDirectory(_box.InArchive("2026-06-13"));
+        Directory.CreateDirectory(_box.InArchive("2026-06-13 Hartley wedding"));
+
+        var (exitCode, output) = _box.Offload("--day-starts", "00:00");
+
+        Assert.Equal(2, exitCode);
+        Assert.Contains(
+            "Stopped before copying anything. More than one folder in the archive starts with the same date, " +
+            "so offload cannot tell which one that day's pictures belong in:\n" +
+            "  2026-06-13\n" +
+            "  2026-06-13 Hartley wedding\n" +
+            "Keep one folder per day",
+            output);
+        Assert.Empty(_box.ArchiveListing());
+        Assert.False(Directory.Exists(_box.InArchive("2026-06-14")));
+        Assert.False(File.Exists(_box.InArchive("offload-settings.txt")));
+    }
+
+    [Theory]
+    [InlineData("2026-06-130")]
+    [InlineData("Hartley 2026-06-13")]
+    [InlineData("2026-13-06 Hartley")]
+    public void A_folder_whose_name_does_not_start_with_the_date_is_left_out_of_it(string folder)
+    {
+        _box.OnCard("DCIM/IMG_0001.JPG", Saturday);
+        Directory.CreateDirectory(_box.InArchive(folder));
+
+        var (exitCode, _) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal(new[] { "2026-06-13/IMG_0001.JPG" }, _box.ArchiveListing());
+    }
+
     [Fact]
     public void Pictures_stored_under_another_name_are_listed_with_both_names()
     {

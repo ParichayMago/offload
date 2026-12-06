@@ -48,8 +48,7 @@ internal static class ArchiveSettings
 
     /// <summary>Whether offload has put pictures here before.</summary>
     public static bool HasDayFolders(string archive) =>
-        Directory.EnumerateDirectories(archive).Any(folder => DateOnly.TryParseExact(
-            Path.GetFileName(folder), Archiver.DayFolderFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out _));
+        Directory.EnumerateDirectories(archive).Any(folder => DayFolders.TryGetDay(Path.GetFileName(folder), out _));
 
     public static bool TryParseTimeOfDay(string text, out TimeSpan time)
     {

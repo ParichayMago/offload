@@ -15,7 +15,8 @@ internal enum Outcome
     Failed,
 }
 
-internal sealed record FileResult(ShotFile Source, DateOnly Day, Outcome Outcome, string? ArchivePath, string? Problem)
+/// <param name="Folder">The name of the day's folder in the archive.</param>
+internal sealed record FileResult(ShotFile Source, DateOnly Day, string Folder, Outcome Outcome, string? ArchivePath, string? Problem)
 {
     public CardFile File => Source.File;
 }
@@ -53,6 +54,7 @@ internal sealed class Archiver
     private const string PartialSuffix = ".partial";
 
     private readonly string _archiveRoot;
+    private readonly DayFolders _dayFolders;
     private readonly Action<string, long>? _progress;
     private readonly byte[] _buffer = new byte[BufferSize];
     private readonly Dictionary<string, ChecksumList> _checksums = new();
@@ -62,16 +64,14 @@ internal sealed class Archiver
     /// <summary>Lets tests damage a copy between writing and reading back.</summary>
     internal Action<string>? BeforeReadBack { get; set; }
 
+    /// <param name="dayFolders">The archive's day folders, if they have been read already.</param>
     /// <param name="progress">Called with the file being worked on and the bytes dealt with so far.</param>
-    public Archiver(string archiveRoot, Action<string, long>? progress = null)
+    public Archiver(string archiveRoot, DayFolders? dayFolders = null, Action<string, long>? progress = null)
     {
         _archiveRoot = Path.GetFullPath(archiveRoot);
+        _dayFolders = dayFolders ?? DayFolders.Read(_archiveRoot);
         _progress = progress;
     }
-
-    public const string DayFolderFormat = "yyyy-MM-dd";
-
-    public static string DayFolderName(DateOnly day) => day.ToString(DayFolderFormat);
 
     /// <summary>Files found in the archive during the run that are not what was once copied there.</summary>
     public IReadOnlyList<ArchiveWarning> Warnings =>
@@ -79,7 +79,8 @@ internal sealed class Archiver
 
     public IReadOnlyList<FileResult> Archive(Shot shot, CancellationToken cancel = default)
     {
-        var dayFolder = Path.Combine(_archiveRoot, DayFolderName(shot.Day));
+        var folderName = _dayFolders.NameFor(shot.Day);
+        var dayFolder = Path.Combine(_archiveRoot, folderName);
         var results = new List<FileResult>();
         var cardHashes = new Dictionary<ShotFile, byte[]>();
         var pending = shot.Files.ToList();
@@ -87,7 +88,7 @@ internal sealed class Archiver
         void Fail(ShotFile file, string problem)
         {
             pending.Remove(file);
-            results.Add(new FileResult(file, shot.Day, Outcome.Failed, null, problem));
+            results.Add(new FileResult(file, shot.Day, folderName, Outcome.Failed, null, problem));
             Finished(file);
         }
 
@@ -143,7 +144,7 @@ internal sealed class Archiver
             var target = Path.Combine(dayFolder, file.ArchiveName(counter));
             if (alreadyThere.Contains(file))
             {
-                results.Add(new FileResult(file, shot.Day, Outcome.AlreadyArchived, target, null));
+                results.Add(new FileResult(file, shot.Day, folderName, Outcome.AlreadyArchived, target, null));
                 Finished(file);
                 continue;
             }
@@ -153,12 +154,12 @@ internal sealed class Archiver
                 cardHashes.TryGetValue(file, out var earlierHash);
                 var problem = CopyAndProve(file, target, checksums, earlierHash, cancel);
                 results.Add(problem is null
-                    ? new FileResult(file, shot.Day, Outcome.Copied, target, null)
-                    : new FileResult(file, shot.Day, Outcome.Failed, null, problem));
+                    ? new FileResult(file, shot.Day, folderName, Outcome.Copied, target, null)
+                    : new FileResult(file, shot.Day, folderName, Outcome.Failed, null, problem));
             }
             catch (Exception e) when (IsFileTrouble(e))
             {
-                results.Add(new FileResult(file, shot.Day, Outcome.Failed, null, e.Message));
+                results.Add(new FileResult(file, shot.Day, folderName, Outcome.Failed, null, e.Message));
             }
 
             Finished(file);

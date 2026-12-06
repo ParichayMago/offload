@@ -77,7 +77,26 @@ internal static class Program
                     $"Not copying {(card.CameraIndexFiles.Count == 1 ? "1 index file" : $"{Report.Count(card.CameraIndexFiles.Count)} index files")} " +
                     "that the camera keeps for itself.");
 
-            if (CheckSpace(options.Archive, card) is { } spaceProblem)
+            DayFolders dayFolders;
+            try
+            {
+                dayFolders = DayFolders.Read(options.Archive);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                output.WriteLine();
+                output.WriteLine($"The archive folder cannot be opened: {e.Message}");
+                return CouldNotStart;
+            }
+
+            if (CheckOneFolderPerDay(dayFolders, card) is { } dayFolderProblem)
+            {
+                output.WriteLine();
+                output.WriteLine(dayFolderProblem);
+                return CouldNotStart;
+            }
+
+            if (CheckSpace(options.Archive, dayFolders, card) is { } spaceProblem)
             {
                 output.WriteLine();
                 output.WriteLine(spaceProblem);
@@ -108,7 +127,7 @@ internal static class Program
             output.WriteLine();
 
             var total = card.ByteCount;
-            var archiver = new Archiver(options.Archive, (name, done) => status.Show(() =>
+            var archiver = new Archiver(options.Archive, dayFolders, (name, done) => status.Show(() =>
                 $"{(total == 0 ? 100 : done * 100 / total),3}%  {Report.Size(done)} of {Report.Size(total)}  {name}"));
 
             var results = new List<FileResult>();
@@ -251,7 +270,31 @@ internal static class Program
                 && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal));
     }
 
-    private static string? CheckSpace(string archive, CardContents card)
+    /// <summary>
+    /// With two folders starting with the same date there is no telling which one a day's pictures
+    /// belong in, and picking the wrong one copies everything that is already in the other.
+    /// </summary>
+    private static string? CheckOneFolderPerDay(DayFolders dayFolders, CardContents card)
+    {
+        var crowded = card.Shots
+            .Select(s => s.Day)
+            .Distinct()
+            .Order()
+            .Select(day => dayFolders.Existing(day))
+            .Where(names => names.Count > 1)
+            .ToList();
+        if (crowded.Count == 0)
+            return null;
+
+        return
+            "Stopped before copying anything. More than one folder in the archive starts with the same date, " +
+            "so offload cannot tell which one that day's pictures belong in:\n" +
+            string.Concat(crowded.SelectMany(names => names).Select(name => $"  {name}\n")) +
+            "Keep one folder per day: move the pictures together into one, or rename the other so that its " +
+            "name no longer starts with the date.";
+    }
+
+    private static string? CheckSpace(string archive, DayFolders dayFolders, CardContents card)
     {
         long free;
         try
@@ -266,7 +309,7 @@ internal static class Program
         long needed = 0;
         foreach (var shot in card.Shots)
         {
-            var dayFolder = Path.Combine(archive, Archiver.DayFolderName(shot.Day));
+            var dayFolder = Path.Combine(archive, dayFolders.NameFor(shot.Day));
             foreach (var file in shot.Files)
             {
                 var existing = new FileInfo(Path.Combine(dayFolder, file.ArchiveName("")));

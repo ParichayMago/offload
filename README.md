@@ -84,6 +84,12 @@ at all is reported too.
 ## What ends up where
 
 - Day folders are named `2026-06-13`. Files keep their names and sit directly in the day folder.
+- Any folder whose name starts with the date is that day's folder, so you can rename one to
+  `2026-06-13 Hartley wedding`, or make it yourself beforehand, and offload uses it. Pictures you
+  put there by hand are recognised and not copied again, as long as they sit directly in the folder
+  and not in a folder inside it.
+- If two folders start with the same date, offload stops before copying and names them, because it
+  cannot tell which one the day's pictures belong in.
 - The day comes from the capture time stored inside the picture. Video, sound, and pictures that do
   not carry a capture time use the file's date on the card.
 - A raw file, its JPEG and its sidecars (`IMG_0001.CR3`, `IMG_0001.JPG`, `IMG_0001.XMP`) always land
