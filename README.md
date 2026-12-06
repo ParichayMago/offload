@@ -1,1 +1,91 @@
 # offload
+
+Copies a camera card into a photo archive, one folder per shooting day, then reads every copy back
+and says plainly whether the card is safe to format.
+
+```
+$ offload /media/dee/EOS_DIGITAL ~/Photos
+Card     /media/dee/EOS_DIGITAL
+Archive  /home/dee/Photos
+
+Found 1,412 files to archive (118.4 GB) from 2 shooting days.
+
+  2026-06-13   1,203 files   1,203 copied
+  2026-06-14     209 files   209 copied
+
+SAFE TO FORMAT. All 1,412 files on the card are in the archive, read back from there and matched against the card.
+```
+
+If anything went wrong the last lines read `DO NOT FORMAT THIS CARD`, followed by each file that is
+not safely in the archive and why.
+
+## Using it
+
+```
+offload <card> <archive> [--day-starts HH:MM]
+```
+
+- `<card>` is the card as it appears on your computer (or any folder to copy from).
+- `<archive>` is your archive folder. It must already exist, so that a drive that is not plugged in
+  is noticed instead of the pictures quietly going somewhere else.
+- `--day-starts 04:00` makes a shooting day run from 04:00 to 04:00, so pictures taken after
+  midnight at a reception stay in the wedding day's folder. Without it, days change at midnight.
+
+Run it once per card, into the same archive. Running it again on a card you have already copied is
+safe and useful: nothing is copied twice, and every file is compared with the archive again. The
+same goes after an interruption (Ctrl+C, a pulled cable): run the same command and it carries on.
+
+The card is only ever read. Nothing in the archive is ever overwritten or deleted.
+
+## What ends up where
+
+- Day folders are named `2026-06-13`. Files keep their names and sit directly in the day folder.
+- The day comes from the capture time stored inside the picture. Video, sound, and pictures that do
+  not carry a capture time use the file's date on the card.
+- A raw file, its JPEG and its sidecars (`IMG_0001.CR3`, `IMG_0001.JPG`, `IMG_0001.XMP`) always land
+  in the same folder.
+- When a different picture with the same name is already in that day's folder (a second camera, or a
+  counter that rolled over), the new one is stored as `IMG_0001-2.CR3`, with its JPEG and sidecars
+  renamed to match.
+- Files that are not photos, video or sound, such as the camera's own index and settings files, are
+  not copied. They are listed before the verdict so you can see exactly what would be lost by
+  formatting. Clutter written by computers (`.Trashes`, `._*`, `System Volume Information`,
+  `Thumbs.db`) is ignored without mention.
+
+## How a file is proven
+
+While a file is copied, a SHA-256 checksum of what was read from the card is calculated. The copy is
+forced onto the archive drive, read back in full, and its checksum compared. Only then does the file
+get its real name; until that moment it is called `<name>.partial`. On Linux the system is also told
+to drop its in-memory copy first, so the read-back comes from the drive itself; on Windows and macOS
+the system may answer part of the read-back from memory.
+
+A file that was already in the archive is read in full on both sides and compared the same way.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Safe to format |
+| 1 | Not safe: at least one file is not proven to be in the archive |
+| 2 | Did not start: wrong arguments, missing folder, archive drive too full, or no pictures found |
+| 130 | Stopped with Ctrl+C |
+
+## Building
+
+Needs the .NET 8 SDK.
+
+```
+dotnet publish src/Offload -c Release
+dotnet test
+```
+
+The program is then at `build/publish/Offload/release/offload`. To run it as `offload` from anywhere,
+link it into a folder on your `PATH`, for example:
+
+```
+ln -s "$PWD/build/publish/Offload/release/offload" ~/.local/bin/offload
+```
+
+Everything the build produces goes into `build/` at the top of the repository (set in
+`Directory.Build.props`); there are no `bin` or `obj` folders next to the sources.

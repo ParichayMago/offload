@@ -1,0 +1,149 @@
+namespace Offload;
+
+internal static class Program
+{
+    private const int Safe = 0;
+    private const int NotSafe = 1;
+    private const int CouldNotStart = 2;
+    private const int Interrupted = 130;
+
+    public static int Main(string[] args)
+    {
+        using var stop = new CancellationTokenSource();
+        Console.CancelKeyPress += (_, e) =>
+        {
+            e.Cancel = true;
+            stop.Cancel();
+        };
+
+        return Run(args, Console.Out, Console.IsOutputRedirected ? null : Console.Out, stop.Token);
+    }
+
+    /// <param name="statusOutput">Where to draw the live progress line, or null for none.</param>
+    public static int Run(string[] args, TextWriter output, TextWriter? statusOutput = null, CancellationToken cancel = default)
+    {
+        var options = Options.Parse(args, out var error);
+        if (options is null)
+        {
+            if (error is null)
+            {
+                output.WriteLine(Options.Usage);
+                return Safe;
+            }
+
+            output.WriteLine(error);
+            output.WriteLine("Run offload --help for instructions.");
+            return CouldNotStart;
+        }
+
+        if (CheckFolders(options) is { } folderProblem)
+        {
+            output.WriteLine(folderProblem);
+            return CouldNotStart;
+        }
+
+        output.WriteLine($"Card     {options.Card}");
+        output.WriteLine($"Archive  {options.Archive}");
+        output.WriteLine();
+
+        var status = new StatusLine(statusOutput);
+        try
+        {
+            var card = CardScanner.Scan(
+                options.Card, options.DayStarts,
+                seen => status.Show(() => $"Reading the card: {Report.Files(seen)}"), cancel);
+            status.Clear();
+
+            if (card.FileCount == 0 && card.UnreadableFolders.Count == 0)
+            {
+                output.WriteLine("No photos or videos were found on the card, so nothing was copied.");
+                return CouldNotStart;
+            }
+
+            var days = card.Shots.Select(s => s.Day).Distinct().Count();
+            output.WriteLine(
+                $"Found {Report.Files(card.FileCount)} to archive ({Report.Size(card.ByteCount)}) " +
+                $"from {(days == 1 ? "1 shooting day" : $"{days} shooting days")}.");
+            output.WriteLine();
+
+            if (CheckSpace(options.Archive, card) is { } spaceProblem)
+            {
+                output.WriteLine(spaceProblem);
+                return CouldNotStart;
+            }
+
+            var total = card.ByteCount;
+            var archiver = new Archiver(options.Archive, (name, done) => status.Show(() =>
+                $"{(total == 0 ? 100 : done * 100 / total),3}%  {Report.Size(done)} of {Report.Size(total)}  {name}"));
+
+            var results = new List<FileResult>();
+            foreach (var shot in card.Shots)
+                results.AddRange(archiver.Archive(shot, cancel));
+            status.Clear();
+
+            return Report.Write(output, card, results) ? Safe : NotSafe;
+        }
+        catch (OperationCanceledException)
+        {
+            status.Clear();
+            output.WriteLine("Stopped before finishing. DO NOT FORMAT THIS CARD.");
+            output.WriteLine("Run the same command again to carry on; files already in the archive are not copied twice.");
+            return Interrupted;
+        }
+    }
+
+    private static string? CheckFolders(Options options)
+    {
+        if (!Directory.Exists(options.Card))
+            return $"The card folder does not exist: {options.Card}";
+
+        // Creating a missing archive would quietly fill the wrong disk when the archive drive is not plugged in.
+        if (!Directory.Exists(options.Archive))
+            return $"The archive folder does not exist: {options.Archive}\n" +
+                   "Check that the drive is connected, or create the folder first.";
+
+        if (IsInside(options.Card, options.Archive) || IsInside(options.Archive, options.Card))
+            return "The card and the archive must be separate folders; one of these is inside the other.";
+
+        return null;
+    }
+
+    private static bool IsInside(string folder, string outer)
+    {
+        var relative = Path.GetRelativePath(outer, folder);
+        return relative == "."
+            || (!Path.IsPathRooted(relative)
+                && relative != ".."
+                && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal));
+    }
+
+    private static string? CheckSpace(string archive, CardContents card)
+    {
+        long free;
+        try
+        {
+            free = new DriveInfo(archive).AvailableFreeSpace;
+        }
+        catch (Exception e) when (e is ArgumentException or IOException or UnauthorizedAccessException)
+        {
+            return null; // Some network locations cannot say; the copy itself reports a full disk.
+        }
+
+        long needed = 0;
+        foreach (var shot in card.Shots)
+        {
+            var dayFolder = Path.Combine(archive, Archiver.DayFolderName(shot.Day));
+            foreach (var file in shot.Files)
+            {
+                var existing = new FileInfo(Path.Combine(dayFolder, file.ArchiveName("")));
+                if (!existing.Exists || existing.Length != file.File.Length)
+                    needed += file.File.Length;
+            }
+        }
+
+        return needed <= free
+            ? null
+            : $"The archive drive is too full: {Report.Size(needed)} still has to be copied and only " +
+              $"{Report.Size(free)} is free. Nothing was copied.";
+    }
+}

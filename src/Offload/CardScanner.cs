@@ -1,0 +1,137 @@
+namespace Offload;
+
+/// <summary>One file found on the card.</summary>
+internal sealed record CardFile(string FullPath, string RelativePath, long Length, DateTime Modified);
+
+/// <summary>
+/// A file that belongs to a shot. Its archive name is Head + Tail + Extension, with any counter the
+/// archive needs inserted after Head, so that IMG_0001.CR3 and IMG_0001.JPG are always renamed together.
+/// </summary>
+internal sealed record ShotFile(CardFile File, string Head, string Tail, string Extension, bool IsMedia)
+{
+    public string ArchiveName(string counter) => Head + counter + Tail + Extension;
+}
+
+/// <summary>Everything the camera wrote for one press of the shutter: raw, JPEG, and any sidecar files.</summary>
+internal sealed record Shot(IReadOnlyList<ShotFile> Files, DateOnly Day);
+
+internal sealed record UnreadableFolder(string RelativePath, string Reason);
+
+internal sealed record CardContents(
+    IReadOnlyList<Shot> Shots,
+    IReadOnlyList<CardFile> LeftBehind,
+    IReadOnlyList<UnreadableFolder> UnreadableFolders)
+{
+    public int FileCount => Shots.Sum(s => s.Files.Count);
+    public long ByteCount => Shots.Sum(s => s.Files.Sum(f => f.File.Length));
+}
+
+internal sealed class CardScanner
+{
+    private readonly string _root;
+    private readonly TimeSpan _dayStarts;
+    private readonly Action<int>? _progress;
+    private readonly CancellationToken _cancel;
+
+    private readonly List<Shot> _shots = new();
+    private readonly List<CardFile> _leftBehind = new();
+    private readonly List<UnreadableFolder> _unreadable = new();
+    private int _filesSeen;
+
+    private CardScanner(string root, TimeSpan dayStarts, Action<int>? progress, CancellationToken cancel)
+    {
+        _root = root;
+        _dayStarts = dayStarts;
+        _progress = progress;
+        _cancel = cancel;
+    }
+
+    /// <param name="dayStarts">Time of day at which a new shooting day begins; shots before it count towards the previous day.</param>
+    /// <param name="progress">Called with the number of files looked at so far.</param>
+    public static CardContents Scan(
+        string root, TimeSpan dayStarts, Action<int>? progress = null, CancellationToken cancel = default)
+    {
+        var scanner = new CardScanner(Path.GetFullPath(root), dayStarts, progress, cancel);
+        scanner.Visit(new DirectoryInfo(scanner._root));
+        return new CardContents(scanner._shots, scanner._leftBehind, scanner._unreadable);
+    }
+
+    private void Visit(DirectoryInfo folder)
+    {
+        _cancel.ThrowIfCancellationRequested();
+
+        List<FileSystemInfo> entries;
+        try
+        {
+            entries = folder.EnumerateFileSystemInfos()
+                .Where(e => !FileKinds.IsComputerClutter(e.Name))
+                .OrderBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            _unreadable.Add(new UnreadableFolder(Relative(folder.FullName), e.Message));
+            return;
+        }
+
+        GroupIntoShots(entries.OfType<FileInfo>().Select(ToCardFile).ToList());
+
+        // A linked folder could lead back into itself; cards do not have them, so they are not followed.
+        foreach (var sub in entries.OfType<DirectoryInfo>().Where(d => d.LinkTarget is null))
+            Visit(sub);
+    }
+
+    private void GroupIntoShots(List<CardFile> files)
+    {
+        var media = files.Where(f => FileKinds.IsMedia(Path.GetExtension(f.FullPath))).ToList();
+        var others = files.Except(media).ToList();
+
+        var byStem = media
+            .GroupBy(f => Stem(f), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(
+                g => g.Key,
+                g => g.Select(f => new ShotFile(f, Stem(f), "", Path.GetExtension(f.FullPath), IsMedia: true)).ToList(),
+                StringComparer.OrdinalIgnoreCase);
+
+        // Sidecars travel with their picture or clip: IMG_0001.XMP with IMG_0001.CR3, MVI_0002.THM with
+        // MVI_0002.MP4, and Sony's C0003M01.XML with C0003.MP4. The longest matching name wins.
+        foreach (var other in others)
+        {
+            var stem = Stem(other);
+            var owner = byStem.ContainsKey(stem)
+                ? stem
+                : byStem.Keys.Where(k => stem.StartsWith(k, StringComparison.OrdinalIgnoreCase)).MaxBy(k => k.Length);
+            if (owner is null)
+                _leftBehind.Add(other);
+            else
+                byStem[owner].Add(new ShotFile(
+                    other, stem[..owner.Length], stem[owner.Length..], Path.GetExtension(other.FullPath), IsMedia: false));
+        }
+
+        foreach (var shotFiles in byStem.Values.OrderBy(v => v[0].File.RelativePath, StringComparer.OrdinalIgnoreCase))
+        {
+            _cancel.ThrowIfCancellationRequested();
+            _shots.Add(new Shot(shotFiles, ShootingDay(shotFiles)));
+            _filesSeen += shotFiles.Count;
+            _progress?.Invoke(_filesSeen);
+        }
+    }
+
+    private DateOnly ShootingDay(List<ShotFile> files)
+    {
+        var media = files.Where(f => f.IsMedia).ToList();
+        var taken = media
+                .Where(f => FileKinds.MayHoldCaptureTime(f.Extension))
+                .Select(f => CaptureTime.Read(f.File.FullPath))
+                .FirstOrDefault(t => t is not null)
+            ?? media.Min(f => f.File.Modified);
+        return DateOnly.FromDateTime(taken - _dayStarts);
+    }
+
+    private CardFile ToCardFile(FileInfo file) =>
+        new(file.FullName, Relative(file.FullName), file.Length, file.LastWriteTime);
+
+    private static string Stem(CardFile file) => Path.GetFileNameWithoutExtension(file.FullPath);
+
+    private string Relative(string fullPath) => Path.GetRelativePath(_root, fullPath);
+}

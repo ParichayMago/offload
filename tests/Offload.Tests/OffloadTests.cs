@@ -1,0 +1,312 @@
+using Xunit;
+
+namespace Offload.Tests;
+
+public sealed class OffloadTests : IDisposable
+{
+    private static readonly DateTime Saturday = new(2026, 6, 13, 15, 4, 5);
+    private static readonly DateTime Sunday = new(2026, 6, 14, 11, 0, 0);
+
+    private readonly Sandbox _box = new();
+
+    public void Dispose() => _box.Dispose();
+
+    [Fact]
+    public void Copies_each_file_into_the_folder_of_its_shooting_day()
+    {
+        var first = _box.OnCard("DCIM/100CANON/IMG_0001.CR3", Saturday);
+        var second = _box.OnCard("DCIM/100CANON/IMG_0002.CR3", Sunday);
+        var clip = _box.OnCard("DCIM/100CANON/MVI_0003.MP4", Sunday, size: 3_000_000);
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("SAFE TO FORMAT. All 3 files on the card are in the archive", output);
+        Assert.Equal(
+            new[] { "2026-06-13/IMG_0001.CR3", "2026-06-14/IMG_0002.CR3", "2026-06-14/MVI_0003.MP4" },
+            _box.ArchiveListing());
+        Assert.Equal(first, File.ReadAllBytes(_box.InArchive("2026-06-13", "IMG_0001.CR3")));
+        Assert.Equal(second, File.ReadAllBytes(_box.InArchive("2026-06-14", "IMG_0002.CR3")));
+        Assert.Equal(clip, File.ReadAllBytes(_box.InArchive("2026-06-14", "MVI_0003.MP4")));
+        Assert.Equal(Saturday, File.GetLastWriteTime(_box.InArchive("2026-06-13", "IMG_0001.CR3")));
+
+        Assert.Equal(first, File.ReadAllBytes(Path.Combine(_box.Card, "DCIM/100CANON/IMG_0001.CR3")));
+    }
+
+    [Fact]
+    public void The_time_recorded_in_a_picture_decides_the_day_for_the_whole_shot()
+    {
+        var afterTheWedding = new DateTime(2026, 7, 1, 9, 0, 0);
+        _box.OnCard("DCIM/IMG_0001.JPG", afterTheWedding, Sandbox.JpegTakenAt(Saturday));
+        _box.OnCard("DCIM/IMG_0001.CR3", afterTheWedding);
+
+        var (exitCode, _) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal(new[] { "2026-06-13/IMG_0001.CR3", "2026-06-13/IMG_0001.JPG" }, _box.ArchiveListing());
+    }
+
+    [Fact]
+    public void Day_starts_option_keeps_shots_after_midnight_with_the_evening_before()
+    {
+        _box.OnCard("DCIM/IMG_0001.JPG", Sunday, Sandbox.JpegTakenAt(new DateTime(2026, 6, 14, 0, 30, 0)));
+        _box.OnCard("DCIM/MVI_0002.MP4", new DateTime(2026, 6, 14, 3, 59, 0));
+        _box.OnCard("DCIM/MVI_0003.MP4", new DateTime(2026, 6, 14, 4, 0, 0));
+
+        var (exitCode, _) = _box.Offload("--day-starts", "04:00");
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal(
+            new[] { "2026-06-13/IMG_0001.JPG", "2026-06-13/MVI_0002.MP4", "2026-06-14/MVI_0003.MP4" },
+            _box.ArchiveListing());
+    }
+
+    [Fact]
+    public void Running_again_copies_nothing_and_still_checks_everything()
+    {
+        _box.OnCard("DCIM/IMG_0001.CR3", Saturday);
+        _box.OnCard("DCIM/IMG_0002.CR3", Saturday);
+        _box.Offload();
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("2 already in the archive", output);
+        Assert.DoesNotContain("copied", output);
+        Assert.Contains("SAFE TO FORMAT", output);
+        Assert.Equal(new[] { "2026-06-13/IMG_0001.CR3", "2026-06-13/IMG_0002.CR3" }, _box.ArchiveListing());
+    }
+
+    [Fact]
+    public void A_changed_file_in_the_archive_is_not_mistaken_for_the_one_on_the_card()
+    {
+        var onCard = _box.OnCard("DCIM/IMG_0001.CR3", Saturday);
+        _box.Offload();
+        var archived = _box.InArchive("2026-06-13", "IMG_0001.CR3");
+        var damaged = (byte[])onCard.Clone();
+        damaged[^1] ^= 1;
+        Sandbox.Put(archived, Saturday, damaged);
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("1 copied", output);
+        Assert.Equal(damaged, File.ReadAllBytes(archived));
+        Assert.Equal(onCard, File.ReadAllBytes(_box.InArchive("2026-06-13", "IMG_0001-2.CR3")));
+    }
+
+    [Fact]
+    public void A_different_picture_with_the_same_name_is_kept_beside_the_first_and_pairs_stay_together()
+    {
+        var otherCamera = Sandbox.Put(_box.InArchive("2026-06-13", "IMG_0001.CR3"), Saturday, new byte[] { 1, 2, 3 });
+        var raw = _box.OnCard("DCIM/IMG_0001.CR3", Saturday);
+        var jpeg = _box.OnCard("DCIM/IMG_0001.JPG", Saturday);
+
+        var (exitCode, _) = _box.Offload();
+        var (secondExitCode, secondOutput) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal(0, secondExitCode);
+        Assert.Contains("2 already in the archive", secondOutput);
+        Assert.Equal(
+            new[] { "2026-06-13/IMG_0001-2.CR3", "2026-06-13/IMG_0001-2.JPG", "2026-06-13/IMG_0001.CR3" },
+            _box.ArchiveListing());
+        Assert.Equal(otherCamera, File.ReadAllBytes(_box.InArchive("2026-06-13", "IMG_0001.CR3")));
+        Assert.Equal(raw, File.ReadAllBytes(_box.InArchive("2026-06-13", "IMG_0001-2.CR3")));
+        Assert.Equal(jpeg, File.ReadAllBytes(_box.InArchive("2026-06-13", "IMG_0001-2.JPG")));
+    }
+
+    [Fact]
+    public void Two_folders_on_one_card_can_hold_the_same_file_name()
+    {
+        var before = _box.OnCard("DCIM/100CANON/IMG_0001.CR3", Saturday);
+        var after = _box.OnCard("DCIM/101CANON/IMG_0001.CR3", Saturday);
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("2 copied", output);
+        Assert.Equal(before, File.ReadAllBytes(_box.InArchive("2026-06-13", "IMG_0001.CR3")));
+        Assert.Equal(after, File.ReadAllBytes(_box.InArchive("2026-06-13", "IMG_0001-2.CR3")));
+    }
+
+    [Fact]
+    public void Sidecars_go_with_their_shot_and_other_files_are_named_as_left_behind()
+    {
+        _box.OnCard("DCIM/IMG_0001.CR3", Saturday);
+        _box.OnCard("DCIM/IMG_0001.xmp", Sunday);
+        _box.OnCard("CLIP/C0003.MP4", Saturday);
+        _box.OnCard("CLIP/C0003M01.XML", Saturday);
+        _box.OnCard("MISC/AUTPRINT.MRK", Saturday);
+        _box.OnCard("DCIM/._IMG_0001.CR3", Saturday);
+        _box.OnCard(".Trashes/501/IMG_0009.JPG", Saturday);
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal(
+            new[]
+            {
+                "2026-06-13/C0003.MP4", "2026-06-13/C0003M01.XML", "2026-06-13/IMG_0001.CR3", "2026-06-13/IMG_0001.xmp",
+            },
+            _box.ArchiveListing());
+        Assert.Contains(Path.Combine("MISC", "AUTPRINT.MRK"), output);
+        Assert.Contains("SAFE TO FORMAT, unless you want the 1 file listed above that was not copied.", output);
+        Assert.Contains("All 4 other files are in the archive", output);
+        Assert.DoesNotContain("._IMG", output);
+        Assert.DoesNotContain("Trashes", output);
+    }
+
+    [Fact]
+    public void A_copy_that_reads_back_differently_is_reported_and_not_kept()
+    {
+        _box.OnCard("DCIM/IMG_0001.CR3", Saturday);
+        _box.OnCard("DCIM/IMG_0002.CR3", Saturday);
+        var card = CardScanner.Scan(_box.Card, TimeSpan.Zero);
+        var archiver = new Archiver(_box.Archive)
+        {
+            BeforeReadBack = partial =>
+            {
+                if (!partial.Contains("IMG_0002"))
+                    return;
+                using var copy = new FileStream(partial, FileMode.Open, FileAccess.ReadWrite);
+                copy.Position = 2500;
+                var b = copy.ReadByte();
+                copy.Position = 2500;
+                copy.WriteByte((byte)(b ^ 0x10));
+            },
+        };
+
+        var results = card.Shots.SelectMany(shot => archiver.Archive(shot)).ToList();
+        var output = new StringWriter();
+        var safe = Report.Write(output, card, results);
+
+        Assert.False(safe);
+        Assert.Equal(new[] { Outcome.Copied, Outcome.Failed }, results.Select(r => r.Outcome));
+        Assert.Contains("DO NOT FORMAT THIS CARD. 1 item is not safely in the archive:", output.ToString());
+        Assert.Contains("IMG_0002.CR3: the copy in the archive did not match the card when read back", output.ToString());
+        Assert.DoesNotContain("SAFE TO FORMAT", output.ToString());
+        Assert.Equal(new[] { "2026-06-13/IMG_0001.CR3" }, _box.ArchiveListing());
+    }
+
+    [SkippableOnWindowsOrAsRootFact]
+    public void A_file_that_cannot_be_read_means_do_not_format_but_the_rest_is_still_copied()
+    {
+        _box.OnCard("DCIM/IMG_0001.CR3", Saturday);
+        _box.OnCard("DCIM/IMG_0002.CR3", Saturday);
+        _box.MakeUnreadable("DCIM/IMG_0001.CR3");
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(1, exitCode);
+        Assert.Contains("DO NOT FORMAT THIS CARD", output);
+        Assert.Contains("IMG_0001.CR3", output);
+        Assert.Contains("The other 1 file is in the archive and verified.", output);
+        Assert.DoesNotContain("SAFE TO FORMAT", output);
+        Assert.Equal(new[] { "2026-06-13/IMG_0002.CR3" }, _box.ArchiveListing());
+    }
+
+    [SkippableOnWindowsOrAsRootFact]
+    public void A_folder_that_cannot_be_opened_means_do_not_format()
+    {
+        _box.OnCard("DCIM/100CANON/IMG_0001.CR3", Saturday);
+        _box.OnCard("DCIM/101CANON/IMG_0002.CR3", Saturday);
+        _box.MakeUnreadable("DCIM/101CANON");
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(1, exitCode);
+        Assert.Contains("DO NOT FORMAT THIS CARD", output);
+        Assert.Contains("101CANON", output);
+        Assert.DoesNotContain("SAFE TO FORMAT", output);
+    }
+
+    [Fact]
+    public void A_half_written_file_from_an_interrupted_run_does_not_get_in_the_way()
+    {
+        var onCard = _box.OnCard("DCIM/IMG_0001.CR3", Saturday);
+        Sandbox.Put(_box.InArchive("2026-06-13", "IMG_0001.CR3.partial"), Saturday, new byte[] { 9, 9, 9 });
+
+        var (exitCode, _) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal(new[] { "2026-06-13/IMG_0001.CR3" }, _box.ArchiveListing());
+        Assert.Equal(onCard, File.ReadAllBytes(_box.InArchive("2026-06-13", "IMG_0001.CR3")));
+    }
+
+    [Fact]
+    public void Stopping_part_way_says_do_not_format()
+    {
+        _box.OnCard("DCIM/IMG_0001.CR3", Saturday);
+        var output = new StringWriter();
+
+        var exitCode = Program.Run(new[] { _box.Card, _box.Archive }, output, cancel: new CancellationToken(canceled: true));
+
+        Assert.Equal(130, exitCode);
+        Assert.Contains("DO NOT FORMAT THIS CARD", output.ToString());
+        Assert.Empty(_box.ArchiveListing());
+    }
+
+    [Fact]
+    public void Refuses_to_start_when_the_archive_folder_is_missing()
+    {
+        _box.OnCard("DCIM/IMG_0001.CR3", Saturday);
+        var missing = Path.Combine(_box.Archive, "not-plugged-in");
+        var output = new StringWriter();
+
+        var exitCode = Program.Run(new[] { _box.Card, missing }, output);
+
+        Assert.Equal(2, exitCode);
+        Assert.Contains("The archive folder does not exist", output.ToString());
+        Assert.False(Directory.Exists(missing));
+    }
+
+    [Fact]
+    public void Refuses_an_archive_inside_the_card()
+    {
+        _box.OnCard("DCIM/IMG_0001.CR3", Saturday);
+        var output = new StringWriter();
+
+        var exitCode = Program.Run(new[] { _box.Card, Path.Combine(_box.Card, "DCIM") }, output);
+
+        Assert.Equal(2, exitCode);
+        Assert.Contains("separate folders", output.ToString());
+    }
+
+    [Fact]
+    public void A_card_without_pictures_is_not_called_safe()
+    {
+        _box.OnCard("MISC/AUTPRINT.MRK", Saturday);
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(2, exitCode);
+        Assert.Contains("No photos or videos were found", output);
+        Assert.DoesNotContain("SAFE TO FORMAT", output);
+    }
+
+    [Theory]
+    [InlineData]
+    [InlineData("only-one-folder")]
+    [InlineData("a", "b", "--day-starts", "teatime")]
+    [InlineData("a", "b", "--fast")]
+    public void Explains_itself_when_the_command_is_wrong(params string[] args)
+    {
+        var output = new StringWriter();
+
+        var exitCode = Program.Run(args, output);
+
+        Assert.Equal(2, exitCode);
+        Assert.Contains("offload --help", output.ToString());
+    }
+}
+
+/// <summary>File permissions are how these tests make something unreadable; that needs Unix and a normal user.</summary>
+internal sealed class SkippableOnWindowsOrAsRootFactAttribute : FactAttribute
+{
+    public SkippableOnWindowsOrAsRootFactAttribute()
+    {
+        if (OperatingSystem.IsWindows() || Environment.UserName == "root")
+            Skip = "Needs Unix file permissions and a user who is bound by them.";
+    }
+}
