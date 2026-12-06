@@ -31,13 +31,30 @@ offload <card> <archive> [--day-starts HH:MM]
 - The order matters, and a mix-up is caught: if the folder to copy into is a camera card (it has a
   `DCIM` folder, or is inside one), offload stops before creating anything there.
 - `--day-starts 04:00` makes a shooting day run from 04:00 to 04:00, so pictures taken after
-  midnight at a reception stay in the wedding day's folder. Without it, days change at midnight.
+  midnight at a reception stay in the wedding day's folder. Give it the first time you copy into an
+  archive. The archive remembers it in `offload-settings.txt`, and every later run uses that time
+  without being told. A new archive first used without the option changes days at midnight.
 
 Run it once per card, into the same archive. Running it again on a card you have already copied is
 safe and useful: nothing is copied twice, and every file is compared with the archive again. The
 same goes after an interruption (Ctrl+C, a pulled cable): run the same command and it carries on.
 
 The card is only ever read. No picture in the archive is ever overwritten or deleted.
+
+## The start of the day belongs to the archive
+
+A card copied with one start of day and run again with another would land in two day folders, so
+the time is settled once per archive and kept in `offload-settings.txt` at its top:
+
+```
+day-starts 04:00
+```
+
+- A run that asks for a different time than the archive's own stops before copying anything.
+- To change the time for good, edit that file. Pictures already archived stay where they are, so
+  running an old card again afterwards can copy its after-midnight pictures into a second folder.
+- An archive that already has day folders but no settings file (one filled by an early version of
+  offload) asks for `--day-starts` once, and remembers it from then on.
 
 ## When the archive is not as it was left
 
@@ -104,7 +121,7 @@ Each proven file's checksum is added to `checksums.sha256` in its day folder.
 | --- | --- |
 | 0 | Safe to format |
 | 1 | Not safe: at least one file is not proven to be in the archive |
-| 2 | Did not start: wrong arguments, missing folder, archive drive too full, or no pictures found |
+| 2 | Did not start: wrong arguments, missing folder, the archive is a camera card, a start of day that differs from the archive's, archive drive too full, or no pictures found |
 | 130 | Stopped with Ctrl+C |
 
 ## Building

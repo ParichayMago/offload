@@ -35,7 +35,7 @@ internal sealed class Sandbox : IDisposable
     /// <summary>Every picture and clip in the archive, as paths relative to it with forward slashes.</summary>
     public string[] ArchiveListing() => Directory
         .EnumerateFiles(Archive, "*", SearchOption.AllDirectories)
-        .Where(f => Path.GetFileName(f) != ChecksumList.FileName)
+        .Where(f => Path.GetFileName(f) is not (ChecksumList.FileName or ArchiveSettings.FileName))
         .Select(f => Path.GetRelativePath(Archive, f).Replace('\\', '/'))
         .Order(StringComparer.Ordinal)
         .ToArray();

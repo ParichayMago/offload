@@ -66,6 +66,98 @@ public sealed class OffloadTests : IDisposable
     }
 
     [Fact]
+    public void The_archive_remembers_its_start_of_day_so_a_later_run_needs_no_option()
+    {
+        _box.OnCard("DCIM/IMG_0001.JPG", Saturday, Sandbox.JpegTakenAt(new DateTime(2026, 6, 13, 23, 0, 0)));
+        _box.OnCard("DCIM/IMG_0002.JPG", Sunday, Sandbox.JpegTakenAt(new DateTime(2026, 6, 14, 0, 30, 0)));
+
+        var (exitCode, output) = _box.Offload("--day-starts", "04:00");
+        var (laterExitCode, laterOutput) = _box.Offload();
+        var (sameAgainExitCode, _) = _box.Offload("--day-starts", "4:00");
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("Shooting days in this archive start at 04:00 from now on; there is no need to give --day-starts again.", output);
+        Assert.Equal(0, laterExitCode);
+        Assert.Contains($"Archive  {_box.Archive} (shooting days start at 04:00)", laterOutput);
+        Assert.Contains("2 already in the archive", laterOutput);
+        Assert.DoesNotContain("from now on", laterOutput);
+        Assert.Equal(0, sameAgainExitCode);
+        Assert.Equal(new[] { "2026-06-13/IMG_0001.JPG", "2026-06-13/IMG_0002.JPG" }, _box.ArchiveListing());
+        Assert.Contains("day-starts 04:00", File.ReadAllLines(_box.InArchive("offload-settings.txt")));
+    }
+
+    [Theory]
+    [InlineData(new[] { "--day-starts", "04:00" }, new[] { "--day-starts", "00:00" }, "start at 04:00, not 00:00.")]
+    [InlineData(new string[0], new[] { "--day-starts", "04:00" }, "start at 00:00, not 04:00.")]
+    public void A_different_start_of_day_from_the_archives_own_is_refused(string[] firstRun, string[] secondRun, string expected)
+    {
+        _box.OnCard("DCIM/IMG_0001.JPG", Sunday, Sandbox.JpegTakenAt(new DateTime(2026, 6, 14, 0, 30, 0)));
+        _box.Offload(firstRun);
+        var archiveBefore = _box.ArchiveListing();
+
+        var (exitCode, output) = _box.Offload(secondRun);
+
+        Assert.Equal(2, exitCode);
+        Assert.StartsWith("Stopped before copying anything. Shooting days in this archive " + expected, output);
+        Assert.Contains(_box.InArchive("offload-settings.txt"), output);
+        Assert.Equal(archiveBefore, _box.ArchiveListing());
+    }
+
+    [Fact]
+    public void An_archive_from_before_the_start_of_day_was_kept_asks_for_it_once()
+    {
+        _box.OnCard("DCIM/IMG_0001.JPG", Sunday, Sandbox.JpegTakenAt(new DateTime(2026, 6, 14, 0, 30, 0)));
+        _box.Offload("--day-starts", "04:00");
+        File.Delete(_box.InArchive("offload-settings.txt"));
+
+        var (exitCode, output) = _box.Offload();
+        var (exitCodeWithTime, _) = _box.Offload("--day-starts", "04:00");
+        var (laterExitCode, _) = _box.Offload();
+
+        Assert.Equal(2, exitCode);
+        Assert.Contains("the time its shooting days start at is not on record yet", output);
+        Assert.Contains($"  offload {_box.Card} {_box.Archive} --day-starts 04:00", output);
+        Assert.Equal(0, exitCodeWithTime);
+        Assert.Equal(0, laterExitCode);
+        Assert.Equal(new[] { "2026-06-13/IMG_0001.JPG" }, _box.ArchiveListing());
+    }
+
+    [Fact]
+    public void A_start_of_day_edited_in_the_settings_file_is_used()
+    {
+        _box.OnCard("DCIM/MVI_0001.MP4", new DateTime(2026, 6, 14, 5, 0, 0));
+        File.WriteAllText(_box.InArchive("offload-settings.txt"), "# mine\n\nday-starts = 5:30\n");
+
+        var (exitCode, _) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal(new[] { "2026-06-13/MVI_0001.MP4" }, _box.ArchiveListing());
+    }
+
+    [Fact]
+    public void A_settings_file_that_cannot_be_understood_stops_the_run()
+    {
+        _box.OnCard("DCIM/IMG_0001.CR3", Saturday);
+        File.WriteAllText(_box.InArchive("offload-settings.txt"), "day-starts teatime\n");
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(2, exitCode);
+        Assert.Contains("needs a time of day such as 04:00", output);
+        Assert.Empty(_box.ArchiveListing());
+    }
+
+    [Fact]
+    public void A_run_that_copies_nothing_does_not_settle_the_start_of_day()
+    {
+        _box.OnCard("MISC/AUTPRINT.MRK", Saturday);
+
+        _box.Offload();
+
+        Assert.False(File.Exists(_box.InArchive("offload-settings.txt")));
+    }
+
+    [Fact]
     public void Running_again_copies_nothing_and_still_checks_everything()
     {
         _box.OnCard("DCIM/IMG_0001.CR3", Saturday);
@@ -345,7 +437,7 @@ public sealed class OffloadTests : IDisposable
         var raw = _box.OnCard("DCIM/IMG_0001.CR3", Saturday);
         var jpeg = _box.OnCard("DCIM/IMG_0001.JPG", Saturday);
 
-        var (exitCode, _) = _box.Offload();
+        var (exitCode, _) = _box.Offload("--day-starts", "00:00");
         var (secondExitCode, secondOutput) = _box.Offload();
 
         Assert.Equal(0, exitCode);
@@ -525,7 +617,7 @@ public sealed class OffloadTests : IDisposable
         var onCard = _box.OnCard("DCIM/IMG_0001.CR3", Saturday);
         Sandbox.Put(_box.InArchive("2026-06-13", "IMG_0001.CR3.partial"), Saturday, new byte[] { 9, 9, 9 });
 
-        var (exitCode, _) = _box.Offload();
+        var (exitCode, _) = _box.Offload("--day-starts", "00:00");
 
         Assert.Equal(0, exitCode);
         Assert.Equal(new[] { "2026-06-13/IMG_0001.CR3" }, _box.ArchiveListing());

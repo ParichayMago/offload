@@ -66,7 +66,9 @@ internal sealed class Archiver
         _progress = progress;
     }
 
-    public static string DayFolderName(DateOnly day) => day.ToString("yyyy-MM-dd");
+    public const string DayFolderFormat = "yyyy-MM-dd";
+
+    public static string DayFolderName(DateOnly day) => day.ToString(DayFolderFormat);
 
     /// <summary>Files found in the archive during the run that are not what was once copied there.</summary>
     public IReadOnlyList<ArchiveWarning> Warnings =>

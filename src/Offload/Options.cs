@@ -1,8 +1,7 @@
-using System.Globalization;
-
 namespace Offload;
 
-internal sealed record Options(string Card, string Archive, TimeSpan DayStarts)
+/// <param name="DayStarts">Null when not given; the archive's own setting then decides.</param>
+internal sealed record Options(string Card, string Archive, TimeSpan? DayStarts)
 {
     public const string Usage = """
         offload copies a camera card into your photo archive, one folder per shooting day,
@@ -18,7 +17,8 @@ internal sealed record Options(string Card, string Archive, TimeSpan DayStarts)
         Options:
           --day-starts HH:MM   When a new shooting day begins. With --day-starts 04:00, pictures taken
                                after midnight at a reception stay in the wedding day's folder.
-                               The default is 00:00.
+                               Give it the first time you use an archive; the archive remembers it
+                               from then on. Without it, a new archive changes days at midnight.
           -h, --help           Show this help.
 
         Nothing on the card is changed and nothing in the archive is overwritten. Run the same
@@ -30,7 +30,7 @@ internal sealed record Options(string Card, string Archive, TimeSpan DayStarts)
     {
         error = null;
         var folders = new List<string>();
-        var dayStarts = TimeSpan.Zero;
+        TimeSpan? dayStarts = null;
 
         for (var i = 0; i < args.Count; i++)
         {
@@ -40,14 +40,13 @@ internal sealed record Options(string Card, string Archive, TimeSpan DayStarts)
                     return null;
 
                 case "--day-starts":
-                    if (++i >= args.Count
-                        || !TimeOnly.TryParseExact(args[i], "H:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var time))
+                    if (++i >= args.Count || !ArchiveSettings.TryParseTimeOfDay(args[i], out var time))
                     {
                         error = "--day-starts needs a time of day such as 04:00.";
                         return null;
                     }
 
-                    dayStarts = time.ToTimeSpan();
+                    dayStarts = time;
                     break;
 
                 case var option when option.StartsWith("--", StringComparison.Ordinal):

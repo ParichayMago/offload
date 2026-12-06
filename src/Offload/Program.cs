@@ -42,15 +42,23 @@ internal static class Program
             return CouldNotStart;
         }
 
+        if (SettleDayStart(options, out var dayStarts, out var rememberDayStart) is { } dayStartProblem)
+        {
+            output.WriteLine(dayStartProblem);
+            return CouldNotStart;
+        }
+
         output.WriteLine($"Card     {options.Card}");
-        output.WriteLine($"Archive  {options.Archive}");
+        output.WriteLine(
+            $"Archive  {options.Archive}" +
+            (dayStarts == TimeSpan.Zero ? "" : $" (shooting days start at {ArchiveSettings.TimeOfDay(dayStarts)})"));
         output.WriteLine();
 
         var status = new StatusLine(statusOutput);
         try
         {
             var card = CardScanner.Scan(
-                options.Card, options.DayStarts,
+                options.Card, dayStarts,
                 seen => status.Show(() => $"Reading the card: {Report.Files(seen)}"), cancel);
             status.Clear();
 
@@ -68,13 +76,36 @@ internal static class Program
                 output.WriteLine(
                     $"Not copying {(card.CameraIndexFiles.Count == 1 ? "1 index file" : $"{Report.Count(card.CameraIndexFiles.Count)} index files")} " +
                     "that the camera keeps for itself.");
-            output.WriteLine();
 
             if (CheckSpace(options.Archive, card) is { } spaceProblem)
             {
+                output.WriteLine();
                 output.WriteLine(spaceProblem);
                 return CouldNotStart;
             }
+
+            // Only now, with pictures about to go in, is the start of day settled for good: a run that
+            // never got this far must not decide it.
+            if (rememberDayStart)
+            {
+                try
+                {
+                    ArchiveSettings.SaveDayStarts(options.Archive, dayStarts);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    output.WriteLine();
+                    output.WriteLine($"The archive's settings could not be saved, so nothing was copied: {e.Message}");
+                    return CouldNotStart;
+                }
+
+                if (options.DayStarts is not null)
+                    output.WriteLine(
+                        $"Shooting days in this archive start at {ArchiveSettings.TimeOfDay(dayStarts)} from now on; " +
+                        "there is no need to give --day-starts again.");
+            }
+
+            output.WriteLine();
 
             var total = card.ByteCount;
             var archiver = new Archiver(options.Archive, (name, done) => status.Show(() =>
@@ -131,10 +162,65 @@ internal static class Program
                 problem +=
                     " The card goes first and the archive second:\n" +
                     $"  offload {Quoted(options.Archive)} {Quoted(options.Card)}" +
-                    (options.DayStarts == TimeSpan.Zero ? "" : $" --day-starts {options.DayStarts:hh\\:mm}");
+                    (options.DayStarts is { } asked ? $" --day-starts {ArchiveSettings.TimeOfDay(asked)}" : "");
             return problem;
         }
 
+        return null;
+    }
+
+    /// <summary>
+    /// Decides the start of the shooting day for this run: the archive's own, once it has one.
+    /// </summary>
+    /// <param name="toRemember">True when the archive has none yet and this run's is to become it.</param>
+    /// <returns>Null, or why the run cannot go ahead.</returns>
+    private static string? SettleDayStart(Options options, out TimeSpan dayStarts, out bool toRemember)
+    {
+        dayStarts = TimeSpan.Zero;
+        toRemember = false;
+
+        TimeSpan? onRecord;
+        bool usedBefore;
+        try
+        {
+            onRecord = ArchiveSettings.ReadDayStarts(options.Archive);
+            usedBefore = ArchiveSettings.HasDayFolders(options.Archive);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return e.Message;
+        }
+
+        if (onRecord is { } recorded)
+        {
+            dayStarts = recorded;
+            if (options.DayStarts is not { } asked || asked == recorded)
+                return null;
+
+            return
+                $"Stopped before copying anything. Shooting days in this archive start at {ArchiveSettings.TimeOfDay(recorded)}, " +
+                $"not {ArchiveSettings.TimeOfDay(asked)}.\n" +
+                "Leave out --day-starts and offload uses the archive's own time. A card copied with two different " +
+                "times ends up in the archive twice.\n" +
+                $"To change the archive's time for good, edit {ArchiveSettings.PathIn(options.Archive)}. " +
+                "Pictures already archived stay in the folders they are in.";
+        }
+
+        // An archive filled by an earlier version has day folders but no setting, and nothing says which
+        // time they were made with. Guessing midnight would copy its after-midnight pictures a second time.
+        if (options.DayStarts is null && usedBefore)
+        {
+            var command = $"offload {Quoted(options.Card)} {Quoted(options.Archive)} --day-starts";
+            return
+                "Stopped before copying anything. This archive already has day folders, but the time its shooting " +
+                "days start at is not on record yet.\n" +
+                "Give the time this archive has been filled with so far, once, and the archive remembers it:\n" +
+                $"  {command} 00:00   if days change at midnight\n" +
+                $"  {command} 04:00   if pictures taken after midnight go with the evening before";
+        }
+
+        dayStarts = options.DayStarts ?? TimeSpan.Zero;
+        toRemember = true;
         return null;
     }
 
