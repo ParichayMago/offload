@@ -28,6 +28,8 @@ offload <card> <archive> [--day-starts HH:MM]
 - `<card>` is the card as it appears on your computer (or any folder to copy from).
 - `<archive>` is your archive folder. It must already exist, so that a drive that is not plugged in
   is noticed instead of the pictures quietly going somewhere else.
+- The order matters, and a mix-up is caught: if the folder to copy into is a camera card (it has a
+  `DCIM` folder, or is inside one), offload stops before creating anything there.
 - `--day-starts 04:00` makes a shooting day run from 04:00 to 04:00, so pictures taken after
   midnight at a reception stay in the wedding day's folder. Without it, days change at midnight.
 

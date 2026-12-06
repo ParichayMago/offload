@@ -473,6 +473,60 @@ public sealed class OffloadTests : IDisposable
     }
 
     [Fact]
+    public void Folders_given_the_wrong_way_round_are_refused_before_the_card_is_touched()
+    {
+        _box.OnCard("DCIM/100CANON/IMG_0001.CR3", Saturday);
+        _box.Offload();
+        _box.OnCard("DCIM/100CANON/IMG_0002.CR3", Sunday);
+        var cardBefore = _box.CardListing();
+        var output = new StringWriter();
+
+        var exitCode = Program.Run(new[] { _box.Archive, _box.Card, "--day-starts", "04:00" }, output);
+
+        Assert.Equal(2, exitCode);
+        Assert.Equal(
+            "Stopped before copying anything. The folder to copy into is a camera card (it has a DCIM folder):\n" +
+            $"  {_box.Card}\n" +
+            "offload only reads from cards and never writes onto one. The card goes first and the archive second:\n" +
+            $"  offload {_box.Card} {_box.Archive} --day-starts 04:00" + Environment.NewLine,
+            output.ToString());
+        Assert.Equal(cardBefore, _box.CardListing());
+    }
+
+    [Theory]
+    [InlineData("DCIM")]
+    [InlineData("dcim")]
+    public void Copying_from_one_card_onto_another_is_refused(string dcimOnSecondCard)
+    {
+        _box.OnCard("DCIM/100CANON/IMG_0001.CR3", Saturday);
+        Directory.CreateDirectory(_box.InArchive(dcimOnSecondCard));
+        var output = new StringWriter();
+
+        var exitCode = Program.Run(new[] { _box.Card, _box.Archive }, output);
+
+        Assert.Equal(2, exitCode);
+        Assert.Contains("is a camera card (it has a DCIM folder)", output.ToString());
+        Assert.EndsWith("never writes onto one." + Environment.NewLine, output.ToString());
+        Assert.Empty(_box.ArchiveListing());
+        Assert.Equal(new[] { dcimOnSecondCard }, Directory.GetDirectories(_box.Archive).Select(Path.GetFileName));
+    }
+
+    [Fact]
+    public void A_folder_inside_a_cards_DCIM_folder_is_refused_as_the_archive()
+    {
+        _box.OnCard("DCIM/100CANON/IMG_0001.CR3", Saturday);
+        var insideSecondCard = _box.InArchive("DCIM", "100CANON");
+        Directory.CreateDirectory(insideSecondCard);
+        var output = new StringWriter();
+
+        var exitCode = Program.Run(new[] { _box.Card, insideSecondCard }, output);
+
+        Assert.Equal(2, exitCode);
+        Assert.Contains("is a camera card (it is inside a DCIM folder)", output.ToString());
+        Assert.Empty(Directory.GetFileSystemEntries(insideSecondCard));
+    }
+
+    [Fact]
     public void A_card_without_pictures_is_not_called_safe()
     {
         _box.OnCard("MISC/AUTPRINT.MRK", Saturday);

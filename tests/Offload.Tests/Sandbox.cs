@@ -25,6 +25,13 @@ internal sealed class Sandbox : IDisposable
 
     public string InArchive(params string[] parts) => Path.Combine(parts.Prepend(Archive).ToArray());
 
+    /// <summary>Every file and folder on the card, as paths relative to it with forward slashes.</summary>
+    public string[] CardListing() => Directory
+        .EnumerateFileSystemEntries(Card, "*", SearchOption.AllDirectories)
+        .Select(f => Path.GetRelativePath(Card, f).Replace('\\', '/'))
+        .Order(StringComparer.Ordinal)
+        .ToArray();
+
     /// <summary>Every picture and clip in the archive, as paths relative to it with forward slashes.</summary>
     public string[] ArchiveListing() => Directory
         .EnumerateFiles(Archive, "*", SearchOption.AllDirectories)

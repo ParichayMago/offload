@@ -13,6 +13,7 @@ internal sealed record Options(string Card, string Archive, TimeSpan DayStarts)
 
           <card>      The card, or any folder to copy from, for example /media/you/EOS_DIGITAL or E:\
           <archive>   Your archive folder. Day folders such as 2026-06-13 are created inside it.
+                      A camera card is refused here, in case the two are given the wrong way round.
 
         Options:
           --day-starts HH:MM   When a new shooting day begins. With --day-starts 04:00, pictures taken

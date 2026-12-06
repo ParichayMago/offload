@@ -109,8 +109,52 @@ internal static class Program
         if (IsInside(options.Card, options.Archive) || IsInside(options.Archive, options.Card))
             return "The card and the archive must be separate folders; one of these is inside the other.";
 
+        string? cardSign;
+        try
+        {
+            cardSign = SignOfCameraCard(options.Archive);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return $"The archive folder cannot be opened: {e.Message}";
+        }
+
+        if (cardSign is not null)
+        {
+            var problem =
+                $"Stopped before copying anything. The folder to copy into is a camera card ({cardSign}):\n" +
+                $"  {options.Archive}\n" +
+                "offload only reads from cards and never writes onto one.";
+
+            // The usual cause is the two folders given the wrong way round.
+            if (SignOfCameraCard(options.Card) is null)
+                problem +=
+                    " The card goes first and the archive second:\n" +
+                    $"  offload {Quoted(options.Archive)} {Quoted(options.Card)}" +
+                    (options.DayStarts == TimeSpan.Zero ? "" : $" --day-starts {options.DayStarts:hh\\:mm}");
+            return problem;
+        }
+
         return null;
     }
+
+    /// <summary>
+    /// Every camera keeps its pictures in a DCIM folder at the top of the card, so a folder that holds
+    /// one, or lies inside one, is on a card. Returns how that shows, or null for an ordinary folder.
+    /// </summary>
+    private static string? SignOfCameraCard(string folder)
+    {
+        const string Dcim = "DCIM";
+
+        if (Directory.EnumerateDirectories(folder).Any(d => Path.GetFileName(d).Equals(Dcim, StringComparison.OrdinalIgnoreCase)))
+            return "it has a DCIM folder";
+
+        return folder.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Contains(Dcim, StringComparer.OrdinalIgnoreCase)
+            ? "it is inside a DCIM folder"
+            : null;
+    }
+
+    private static string Quoted(string path) => path.Any(char.IsWhiteSpace) ? $"\"{path}\"" : path;
 
     private static bool IsInside(string folder, string outer)
     {
