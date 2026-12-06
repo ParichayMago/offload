@@ -20,10 +20,12 @@ internal static class Report
 
     /// <summary>Prints what happened and the verdict.</summary>
     /// <returns>True when every file is proven to be in the archive.</returns>
-    public static bool Write(TextWriter output, CardContents card, IReadOnlyList<FileResult> results)
+    public static bool Write(
+        TextWriter output, CardContents card, IReadOnlyList<FileResult> results, IReadOnlyList<ArchiveWarning> warnings)
     {
         WriteDays(output, results);
         WriteLeftBehind(output, card.LeftBehind);
+        WriteWarnings(output, warnings);
 
         var problems = results
             .Where(r => r.Outcome == Outcome.Failed)
@@ -88,6 +90,42 @@ internal static class Report
             ? "Not copied, because it is not a photo, video or sound file (1 file):"
             : $"Not copied, because they are not photos, video or sound ({Files(leftBehind.Count)}):");
         WriteList(output, leftBehind.Select(f => f.RelativePath).ToList());
+    }
+
+    private static void WriteWarnings(TextWriter output, IReadOnlyList<ArchiveWarning> warnings)
+    {
+        if (warnings.Count == 0)
+            return;
+
+        output.WriteLine();
+        output.WriteLine($"CHECK YOUR ARCHIVE. {(warnings.Count == 1 ? "1 file" : $"{Count(warnings.Count)} files")} in it may have gone bad:");
+        WriteList(output, warnings.Select(Describe).ToList());
+    }
+
+    private static string Describe(ArchiveWarning warning)
+    {
+        var unlessEdited = "Unless you edited it yourself, it has gone bad.";
+        var what = warning.Suspicion switch
+        {
+            Suspicion.ChangedCopyOfCardFile =>
+                $"has changed since it was copied from this card. {unlessEdited}",
+            Suspicion.ChangedAndNotOnThisCard =>
+                $"has changed since it was copied into the archive. {unlessEdited} " +
+                "It was a different picture from the one with this name on the card, so this card cannot replace it.",
+            Suspicion.SameSizeButNoRecord =>
+                "has the same name and size as a file on this card but different contents, and no checksum " +
+                "was recorded for it. If it was copied from this card, it has gone bad.",
+            _ => $"could not be read ({warning.Reason}), so it could not be compared with the card.",
+        };
+
+        var whereGoodCopyIs = (warning.Suspicion, warning.CardCopyName) switch
+        {
+            (_, null) => "",
+            (Suspicion.ChangedCopyOfCardFile, var name) => $" A good copy from the card is beside it as {name}.",
+            (_, var name) => $" The card's file is beside it as {name}.",
+        };
+
+        return $"{warning.ArchivePath} {what}{whereGoodCopyIs}";
     }
 
     private static void WriteList(TextWriter output, IReadOnlyList<string> lines)

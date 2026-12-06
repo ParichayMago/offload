@@ -35,7 +35,25 @@ Run it once per card, into the same archive. Running it again on a card you have
 safe and useful: nothing is copied twice, and every file is compared with the archive again. The
 same goes after an interruption (Ctrl+C, a pulled cable): run the same command and it carries on.
 
-The card is only ever read. Nothing in the archive is ever overwritten or deleted.
+The card is only ever read. No picture in the archive is ever overwritten or deleted.
+
+## When a file in the archive has gone bad
+
+Running the command again with the card still in hand also checks the archive. A file that is no
+longer what was copied is named just above the verdict:
+
+```
+CHECK YOUR ARCHIVE. 1 file in it may have gone bad:
+  2026-06-13/IMG_9982.JPG has changed since it was copied from this card. Unless you edited it yourself, it has gone bad. A good copy from the card is beside it as IMG_9982-2.JPG.
+```
+
+The changed file is left alone, because offload cannot tell damage from an edit you made on purpose.
+The card's file is stored beside it and proven like any other, so the verdict on the card can still
+be `SAFE TO FORMAT`. To tidy up, delete the bad file and give the `-2` copy the original name.
+
+This works from the checksum recorded when each file was copied (see below). A file that was put in
+the archive before checksums were kept is reported when it has the same name and size as a file on
+the card but different contents. A file that cannot be read at all is reported too.
 
 ## What ends up where
 
@@ -48,8 +66,9 @@ The card is only ever read. Nothing in the archive is ever overwritten or delete
   counter that rolled over), the new one is stored as `IMG_0001-2.CR3`, with its JPEG and sidecars
   renamed to match.
 - Each day folder also holds `checksums.sha256`, the checksum of every file as it was when it was
-  copied. It is in the format of the `sha256sum` tool, so `sha256sum -c checksums.sha256` inside a
-  day folder checks that folder without the card.
+  copied. This is what tells a file that has changed from a different picture with the same name.
+  It is in the format of the `sha256sum` tool, so `sha256sum -c --ignore-missing checksums.sha256`
+  inside a day folder checks that folder without the card.
 - Files that are not photos, video or sound, such as the camera's own index and settings files, are
   not copied. They are listed before the verdict so you can see exactly what would be lost by
   formatting. Clutter written by computers (`.Trashes`, `._*`, `System Volume Information`,
@@ -64,6 +83,7 @@ to drop its in-memory copy first, so the read-back comes from the drive itself; 
 the system may answer part of the read-back from memory.
 
 A file that was already in the archive is read in full on both sides and compared the same way.
+Each proven file's checksum is added to `checksums.sha256` in its day folder.
 
 ## Exit codes
 

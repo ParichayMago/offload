@@ -81,7 +81,7 @@ internal static class Program
                 results.AddRange(archiver.Archive(shot, cancel));
             status.Clear();
 
-            return Report.Write(output, card, results) ? Safe : NotSafe;
+            return Report.Write(output, card, results, archiver.Warnings) ? Safe : NotSafe;
         }
         catch (OperationCanceledException)
         {

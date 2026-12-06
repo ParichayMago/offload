@@ -49,10 +49,19 @@ internal sealed class Sandbox : IDisposable
         return bytes;
     }
 
-    public void MakeUnreadable(string relativePath)
+    public void MakeUnreadable(string relativePath) => MakeUnreadableAt(Path.Combine(Card, relativePath));
+
+    public static void MakeUnreadableAt(string path)
     {
         if (!OperatingSystem.IsWindows())
-            File.SetUnixFileMode(Path.Combine(Card, relativePath), UnixFileMode.None);
+            File.SetUnixFileMode(path, UnixFileMode.None);
+    }
+
+    /// <summary>Swaps in an empty card, as when the next card goes into the reader.</summary>
+    public void NextCard()
+    {
+        Directory.Delete(Card, recursive: true);
+        Directory.CreateDirectory(Card);
     }
 
     public (int ExitCode, string Output) Offload(params string[] extraArgs)

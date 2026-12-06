@@ -17,6 +17,26 @@ internal enum Outcome
 
 internal sealed record FileResult(CardFile File, DateOnly Day, Outcome Outcome, string? ArchivePath, string? Problem);
 
+internal enum Suspicion
+{
+    /// <summary>The checksum on record says this was a copy of the card's file; it no longer is.</summary>
+    ChangedCopyOfCardFile,
+
+    /// <summary>The file no longer matches the checksum on record, and was never the card's file.</summary>
+    ChangedAndNotOnThisCard,
+
+    /// <summary>No checksum on record; it has the name and size of the card's file but other contents.</summary>
+    SameSizeButNoRecord,
+
+    CannotBeRead,
+}
+
+/// <summary>A file in the archive that is not, or may not be, what was once copied there.</summary>
+/// <param name="ArchivePath">Relative to the archive folder.</param>
+/// <param name="CardCopyName">The name under which the card's own file is now safely beside it, if it is.</param>
+/// <param name="Reason">For a file that cannot be read, what the system said.</param>
+internal sealed record ArchiveWarning(string ArchivePath, Suspicion Suspicion, string? CardCopyName, string? Reason);
+
 /// <summary>Copies shots into day folders and proves each copy against the card.</summary>
 internal sealed class Archiver
 {
@@ -27,6 +47,7 @@ internal sealed class Archiver
     private readonly Action<string, long>? _progress;
     private readonly byte[] _buffer = new byte[BufferSize];
     private readonly Dictionary<string, ChecksumList> _checksums = new();
+    private readonly Dictionary<string, ArchiveWarning> _warnings = new();
     private long _bytesDone;
 
     /// <summary>Lets tests damage a copy between writing and reading back.</summary>
@@ -40,6 +61,10 @@ internal sealed class Archiver
     }
 
     public static string DayFolderName(DateOnly day) => day.ToString("yyyy-MM-dd");
+
+    /// <summary>Files found in the archive during the run that are not what was once copied there.</summary>
+    public IReadOnlyList<ArchiveWarning> Warnings =>
+        _warnings.Values.OrderBy(w => w.ArchivePath, StringComparer.OrdinalIgnoreCase).ToList();
 
     public IReadOnlyList<FileResult> Archive(Shot shot, CancellationToken cancel = default)
     {
@@ -72,26 +97,22 @@ internal sealed class Archiver
         // same name on the same day. Nothing in the archive is ever overwritten: the whole shot moves on to
         // IMG_0001-2.*, IMG_0001-3.* and so on until every one of its files is either new or already there.
         var alreadyThere = new HashSet<ShotFile>();
+        var suspects = new List<Suspect>();
+        string counter;
         for (var attempt = 1; ; attempt++)
         {
-            var counter = attempt == 1 ? "" : $"-{attempt}";
+            counter = attempt == 1 ? "" : $"-{attempt}";
             var nameTaken = false;
             alreadyThere.Clear();
 
             foreach (var file in pending.ToList())
             {
-                var target = Path.Combine(dayFolder, file.ArchiveName(counter));
                 try
                 {
-                    if (Directory.Exists(target))
-                        nameTaken = true;
-                    else if (File.Exists(target))
-                    {
-                        if (SameContent(file, target, checksums, cardHashes, cancel))
-                            alreadyThere.Add(file);
-                        else
-                            nameTaken = true;
-                    }
+                    var name = Examine(file, Path.Combine(dayFolder, file.ArchiveName(counter)), checksums, cardHashes, suspects, cancel);
+                    if (name == Name.HoldsThisFile)
+                        alreadyThere.Add(file);
+                    nameTaken = name == Name.Taken;
                 }
                 catch (Exception e) when (IsFileTrouble(e))
                 {
@@ -102,61 +123,119 @@ internal sealed class Archiver
                     break;
             }
 
-            if (nameTaken)
-                continue;
+            if (!nameTaken)
+                break;
+        }
 
-            foreach (var file in pending)
+        foreach (var file in pending)
+        {
+            var target = Path.Combine(dayFolder, file.ArchiveName(counter));
+            if (alreadyThere.Contains(file))
             {
-                var target = Path.Combine(dayFolder, file.ArchiveName(counter));
-                if (alreadyThere.Contains(file))
-                {
-                    results.Add(new FileResult(file.File, shot.Day, Outcome.AlreadyArchived, target, null));
-                    Finished(file);
-                    continue;
-                }
-
-                try
-                {
-                    cardHashes.TryGetValue(file, out var earlierHash);
-                    var problem = CopyAndProve(file, target, checksums, earlierHash, cancel);
-                    results.Add(problem is null
-                        ? new FileResult(file.File, shot.Day, Outcome.Copied, target, null)
-                        : new FileResult(file.File, shot.Day, Outcome.Failed, null, problem));
-                }
-                catch (Exception e) when (IsFileTrouble(e))
-                {
-                    results.Add(new FileResult(file.File, shot.Day, Outcome.Failed, null, e.Message));
-                }
-
+                results.Add(new FileResult(file.File, shot.Day, Outcome.AlreadyArchived, target, null));
                 Finished(file);
+                continue;
             }
 
-            return results;
+            try
+            {
+                cardHashes.TryGetValue(file, out var earlierHash);
+                var problem = CopyAndProve(file, target, checksums, earlierHash, cancel);
+                results.Add(problem is null
+                    ? new FileResult(file.File, shot.Day, Outcome.Copied, target, null)
+                    : new FileResult(file.File, shot.Day, Outcome.Failed, null, problem));
+            }
+            catch (Exception e) when (IsFileTrouble(e))
+            {
+                results.Add(new FileResult(file.File, shot.Day, Outcome.Failed, null, e.Message));
+            }
+
+            Finished(file);
         }
+
+        foreach (var suspect in suspects)
+        {
+            var cardCopy = suspect.Suspicion == Suspicion.ChangedAndNotOnThisCard
+                ? null
+                : results.FirstOrDefault(r => r.File == suspect.File.File)?.ArchivePath;
+            Warn(new ArchiveWarning(
+                Path.GetRelativePath(_archiveRoot, suspect.ArchivePath), suspect.Suspicion, Path.GetFileName(cardCopy), suspect.Reason));
+        }
+
+        return results;
     }
 
-    private bool SameContent(
-        ShotFile file, string archived, ChecksumList checksums, Dictionary<ShotFile, byte[]> cardHashes, CancellationToken cancel)
+    private enum Name
     {
-        if (new FileInfo(archived).Length != file.File.Length)
-            return false;
+        Free,
+        HoldsThisFile,
+        Taken,
+    }
+
+    private sealed record Suspect(ShotFile File, string ArchivePath, Suspicion Suspicion, string? Reason = null);
+
+    /// <summary>
+    /// Looks at what the archive has under the name a card file would get. A file there that is neither
+    /// the card's file nor a sound different picture is added to <paramref name="suspects"/>.
+    /// </summary>
+    private Name Examine(
+        ShotFile file, string target, ChecksumList checksums, Dictionary<ShotFile, byte[]> cardHashes,
+        List<Suspect> suspects, CancellationToken cancel)
+    {
+        if (Directory.Exists(target))
+            return Name.Taken;
+        if (!File.Exists(target))
+            return Name.Free;
+
+        // With no checksum on record, a different size is all there is to go on: a different picture.
+        var name = Path.GetFileName(target);
+        var recorded = checksums.Find(name);
+        if (recorded is null && new FileInfo(target).Length != file.File.Length)
+            return Name.Taken;
 
         _progress?.Invoke(file.File.RelativePath, _bytesDone);
-        if (!cardHashes.TryGetValue(file, out var cardHash))
+        if (!cardHashes.TryGetValue(file, out var onCard))
         {
             using var card = OpenForReading(file.File.FullPath);
-            cardHashes[file] = cardHash = Hash(card, cancel);
+            cardHashes[file] = onCard = Hash(card, cancel);
         }
 
-        if (!cardHash.AsSpan().SequenceEqual(HashArchived(archived, cancel)))
-            return false;
+        byte[] inArchive;
+        try
+        {
+            inArchive = HashArchived(target, cancel);
+        }
+        catch (Exception e) when (IsFileTrouble(e))
+        {
+            suspects.Add(new Suspect(file, target, Suspicion.CannotBeRead, e.Message));
+            return Name.Taken;
+        }
 
-        // Files archived before checksums were kept, or put there by hand, are taken on once proven.
-        var name = Path.GetFileName(archived);
-        if (checksums.Find(name) is not { } recorded || !recorded.AsSpan().SequenceEqual(cardHash))
-            checksums.Record(name, cardHash);
-        return true;
+        if (Same(inArchive, onCard))
+        {
+            // Files archived before checksums were kept, or put there by hand, are taken on once proven.
+            if (recorded is null || !Same(recorded, onCard))
+                checksums.Record(name, onCard);
+            return Name.HoldsThisFile;
+        }
+
+        if (recorded is null)
+            suspects.Add(new Suspect(file, target, Suspicion.SameSizeButNoRecord));
+        else if (!Same(recorded, inArchive))
+            suspects.Add(new Suspect(
+                file, target, Same(recorded, onCard) ? Suspicion.ChangedCopyOfCardFile : Suspicion.ChangedAndNotOnThisCard));
+
+        return Name.Taken;
     }
+
+    private void Warn(ArchiveWarning warning)
+    {
+        // Two files on a card can meet the same archive file; the warning that can point to a good copy wins.
+        if (!_warnings.TryGetValue(warning.ArchivePath, out var earlier) || (earlier.CardCopyName is null && warning.CardCopyName is not null))
+            _warnings[warning.ArchivePath] = warning;
+    }
+
+    private static bool Same(byte[] a, byte[] b) => a.AsSpan().SequenceEqual(b);
 
     /// <returns>Null when the copy is proven good, otherwise what went wrong.</returns>
     private string? CopyAndProve(
@@ -189,13 +268,13 @@ internal sealed class Archiver
                 cardHash = hash.GetHashAndReset();
             }
 
-            if (earlierCardHash is not null && !cardHash.AsSpan().SequenceEqual(earlierCardHash))
+            if (earlierCardHash is not null && !Same(cardHash, earlierCardHash))
                 return "the card gave different data when read a second time; the card or reader may be failing";
 
             File.SetLastWriteTimeUtc(partial, File.GetLastWriteTimeUtc(file.File.FullPath));
             BeforeReadBack?.Invoke(partial);
 
-            if (!cardHash.AsSpan().SequenceEqual(HashArchived(partial, cancel)))
+            if (!Same(cardHash, HashArchived(partial, cancel)))
                 return "the copy in the archive did not match the card when read back";
 
             File.Move(partial, target);
