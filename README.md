@@ -47,6 +47,9 @@ The card is only ever read. Nothing in the archive is ever overwritten or delete
 - When a different picture with the same name is already in that day's folder (a second camera, or a
   counter that rolled over), the new one is stored as `IMG_0001-2.CR3`, with its JPEG and sidecars
   renamed to match.
+- Each day folder also holds `checksums.sha256`, the checksum of every file as it was when it was
+  copied. It is in the format of the `sha256sum` tool, so `sha256sum -c checksums.sha256` inside a
+  day folder checks that folder without the card.
 - Files that are not photos, video or sound, such as the camera's own index and settings files, are
   not copied. They are listed before the verdict so you can see exactly what would be lost by
   formatting. Clutter written by computers (`.Trashes`, `._*`, `System Volume Information`,

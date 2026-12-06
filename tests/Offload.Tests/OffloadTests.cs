@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Xunit;
 
 namespace Offload.Tests;
@@ -10,6 +11,8 @@ public sealed class OffloadTests : IDisposable
     private readonly Sandbox _box = new();
 
     public void Dispose() => _box.Dispose();
+
+    private static string Sha256(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
 
     [Fact]
     public void Copies_each_file_into_the_folder_of_its_shooting_day()
@@ -75,6 +78,37 @@ public sealed class OffloadTests : IDisposable
         Assert.DoesNotContain("copied", output);
         Assert.Contains("SAFE TO FORMAT", output);
         Assert.Equal(new[] { "2026-06-13/IMG_0001.CR3", "2026-06-13/IMG_0002.CR3" }, _box.ArchiveListing());
+    }
+
+    [Fact]
+    public void Each_day_folder_gets_a_checksum_list_that_sha256sum_can_check()
+    {
+        var first = _box.OnCard("DCIM/IMG_0001.CR3", Saturday);
+        var second = _box.OnCard("DCIM/IMG_0002.CR3", Saturday);
+        var third = _box.OnCard("DCIM/IMG_0003.CR3", Sunday);
+
+        _box.Offload();
+
+        Assert.Equal(
+            new[] { $"{Sha256(first)}  IMG_0001.CR3", $"{Sha256(second)}  IMG_0002.CR3" },
+            File.ReadAllLines(_box.InArchive("2026-06-13", "checksums.sha256")));
+        Assert.Equal(
+            new[] { $"{Sha256(third)}  IMG_0003.CR3" },
+            File.ReadAllLines(_box.InArchive("2026-06-14", "checksums.sha256")));
+    }
+
+    [Fact]
+    public void Files_archived_without_a_checksum_are_added_to_the_list_once_proven()
+    {
+        var onCard = _box.OnCard("DCIM/IMG_0001.CR3", Saturday);
+        _box.Offload();
+        var list = _box.InArchive("2026-06-13", "checksums.sha256");
+        File.Delete(list);
+
+        _box.Offload();
+        _box.Offload();
+
+        Assert.Equal(new[] { $"{Sha256(onCard)}  IMG_0001.CR3" }, File.ReadAllLines(list));
     }
 
     [Fact]

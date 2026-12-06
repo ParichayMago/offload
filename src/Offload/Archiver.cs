@@ -26,6 +26,7 @@ internal sealed class Archiver
     private readonly string _archiveRoot;
     private readonly Action<string, long>? _progress;
     private readonly byte[] _buffer = new byte[BufferSize];
+    private readonly Dictionary<string, ChecksumList> _checksums = new();
     private long _bytesDone;
 
     /// <summary>Lets tests damage a copy between writing and reading back.</summary>
@@ -54,6 +55,19 @@ internal sealed class Archiver
             Finished(file);
         }
 
+        ChecksumList checksums;
+        try
+        {
+            if (!_checksums.TryGetValue(dayFolder, out checksums!))
+                _checksums[dayFolder] = checksums = new ChecksumList(dayFolder);
+        }
+        catch (Exception e) when (IsFileTrouble(e))
+        {
+            foreach (var file in pending.ToList())
+                Fail(file, e.Message);
+            return results;
+        }
+
         // Two cameras, or one camera whose counter has rolled over, can produce different pictures with the
         // same name on the same day. Nothing in the archive is ever overwritten: the whole shot moves on to
         // IMG_0001-2.*, IMG_0001-3.* and so on until every one of its files is either new or already there.
@@ -73,7 +87,7 @@ internal sealed class Archiver
                         nameTaken = true;
                     else if (File.Exists(target))
                     {
-                        if (SameContent(file, target, cardHashes, cancel))
+                        if (SameContent(file, target, checksums, cardHashes, cancel))
                             alreadyThere.Add(file);
                         else
                             nameTaken = true;
@@ -104,7 +118,7 @@ internal sealed class Archiver
                 try
                 {
                     cardHashes.TryGetValue(file, out var earlierHash);
-                    var problem = CopyAndProve(file, target, earlierHash, cancel);
+                    var problem = CopyAndProve(file, target, checksums, earlierHash, cancel);
                     results.Add(problem is null
                         ? new FileResult(file.File, shot.Day, Outcome.Copied, target, null)
                         : new FileResult(file.File, shot.Day, Outcome.Failed, null, problem));
@@ -121,7 +135,8 @@ internal sealed class Archiver
         }
     }
 
-    private bool SameContent(ShotFile file, string archived, Dictionary<ShotFile, byte[]> cardHashes, CancellationToken cancel)
+    private bool SameContent(
+        ShotFile file, string archived, ChecksumList checksums, Dictionary<ShotFile, byte[]> cardHashes, CancellationToken cancel)
     {
         if (new FileInfo(archived).Length != file.File.Length)
             return false;
@@ -133,11 +148,19 @@ internal sealed class Archiver
             cardHashes[file] = cardHash = Hash(card, cancel);
         }
 
-        return cardHash.AsSpan().SequenceEqual(HashArchived(archived, cancel));
+        if (!cardHash.AsSpan().SequenceEqual(HashArchived(archived, cancel)))
+            return false;
+
+        // Files archived before checksums were kept, or put there by hand, are taken on once proven.
+        var name = Path.GetFileName(archived);
+        if (checksums.Find(name) is not { } recorded || !recorded.AsSpan().SequenceEqual(cardHash))
+            checksums.Record(name, cardHash);
+        return true;
     }
 
     /// <returns>Null when the copy is proven good, otherwise what went wrong.</returns>
-    private string? CopyAndProve(ShotFile file, string target, byte[]? earlierCardHash, CancellationToken cancel)
+    private string? CopyAndProve(
+        ShotFile file, string target, ChecksumList checksums, byte[]? earlierCardHash, CancellationToken cancel)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
 
@@ -176,6 +199,7 @@ internal sealed class Archiver
                 return "the copy in the archive did not match the card when read back";
 
             File.Move(partial, target);
+            checksums.Record(Path.GetFileName(target), cardHash);
             return null;
         }
         finally
