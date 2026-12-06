@@ -24,7 +24,7 @@ public sealed class OffloadTests : IDisposable
         var (exitCode, output) = _box.Offload();
 
         Assert.Equal(0, exitCode);
-        Assert.Contains("SAFE TO FORMAT. All 3 files on the card are in the archive", output);
+        Assert.Contains("SAFE TO FORMAT. All 3 files are in the archive", output);
         Assert.Equal(
             new[] { "2026-06-13/IMG_0001.CR3", "2026-06-14/IMG_0002.CR3", "2026-06-14/MVI_0003.MP4" },
             _box.ArchiveListing());
@@ -299,6 +299,61 @@ public sealed class OffloadTests : IDisposable
         Assert.Contains("All 4 other files are in the archive", output);
         Assert.DoesNotContain("._IMG", output);
         Assert.DoesNotContain("Trashes", output);
+    }
+
+    [Fact]
+    public void The_cameras_own_index_files_are_not_copied_and_do_not_qualify_the_verdict()
+    {
+        _box.OnCard("DCIM/100CANON/IMG_0001.CR3", Saturday);
+        _box.OnCard("DCIM/100CANON/IMG_0002.CR3", Saturday);
+        _box.OnCard("DCIM/CANONMSC/M0100.CTG", Saturday);
+        _box.OnCard("DCIM/CANONMSC/M0101.CTG", Saturday);
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("Not copying 2 index files that the camera keeps for itself.", output);
+        Assert.EndsWith(
+            "SAFE TO FORMAT. All 2 files are in the archive, read back from there and matched against the card." + Environment.NewLine,
+            output);
+        Assert.DoesNotContain("unless", output);
+        Assert.DoesNotContain("M0100", output);
+        Assert.Equal(new[] { "2026-06-13/IMG_0001.CR3", "2026-06-13/IMG_0002.CR3" }, _box.ArchiveListing());
+    }
+
+    [Theory]
+    [InlineData("DCIM/CANONMSC/M0100.CTG")]
+    [InlineData("DCIM/EOSMISC/M0100.CTG")]
+    [InlineData("DCIM/NIKON001.DSC")]
+    [InlineData("PRIVATE/SONY/SONYCARD.IND")]
+    [InlineData("AVF_INFO/AVIN0001.BNP")]
+    [InlineData("AVF_INFO/PRV00001.BIN")]
+    public void Index_files_of_the_common_makes_are_recognised(string indexFile)
+    {
+        _box.OnCard("DCIM/100MEDIA/IMG_0001.JPG", Saturday);
+        _box.OnCard(indexFile, Saturday);
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("Not copying 1 index file that the camera keeps for itself.", output);
+        Assert.DoesNotContain("unless", output);
+    }
+
+    [Fact]
+    public void Anything_else_left_behind_still_qualifies_the_verdict_and_is_the_only_thing_listed()
+    {
+        _box.OnCard("DCIM/100CANON/IMG_0001.CR3", Saturday);
+        _box.OnCard("DCIM/CANONMSC/M0100.CTG", Saturday);
+        _box.OnCard("NOTES/seating plan.pdf", Saturday);
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("Not copied, because it is not a photo, video or sound file (1 file):", output);
+        Assert.Contains(Path.Combine("NOTES", "seating plan.pdf"), output);
+        Assert.Contains("SAFE TO FORMAT, unless you want the 1 file listed above that was not copied.", output);
+        Assert.DoesNotContain("M0100", output);
     }
 
     [Fact]

@@ -64,6 +64,10 @@ internal static class Program
             output.WriteLine(
                 $"Found {Report.Files(card.FileCount)} to archive ({Report.Size(card.ByteCount)}) " +
                 $"from {(days == 1 ? "1 shooting day" : $"{days} shooting days")}.");
+            if (card.CameraIndexFiles.Count > 0)
+                output.WriteLine(
+                    $"Not copying {(card.CameraIndexFiles.Count == 1 ? "1 index file" : $"{Report.Count(card.CameraIndexFiles.Count)} index files")} " +
+                    "that the camera keeps for itself.");
             output.WriteLine();
 
             if (CheckSpace(options.Archive, card) is { } spaceProblem)

@@ -48,7 +48,7 @@ internal static class Report
         var one = results.Count == 1;
         var proof = $"{(one ? "is" : "are")} in the archive, read back from there and matched against the card.";
         output.WriteLine(card.LeftBehind.Count == 0
-            ? $"SAFE TO FORMAT. {(one ? "The 1 file" : $"All {Files(results.Count)}")} on the card {proof}"
+            ? $"SAFE TO FORMAT. {(one ? "The 1 file" : $"All {Files(results.Count)}")} {proof}"
             : $"SAFE TO FORMAT, unless you want the {Files(card.LeftBehind.Count)} listed above that " +
               $"{(card.LeftBehind.Count == 1 ? "was" : "were")} not copied. " +
               $"{(one ? "The 1 other file" : $"All {Count(results.Count)} other files")} {proof}");

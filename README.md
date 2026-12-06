@@ -13,7 +13,7 @@ Found 1,412 files to archive (118.4 GB) from 2 shooting days.
   2026-06-13   1,203 files   1,203 copied
   2026-06-14     209 files   209 copied
 
-SAFE TO FORMAT. All 1,412 files on the card are in the archive, read back from there and matched against the card.
+SAFE TO FORMAT. All 1,412 files are in the archive, read back from there and matched against the card.
 ```
 
 If anything went wrong the last lines read `DO NOT FORMAT THIS CARD`, followed by each file that is
@@ -69,10 +69,13 @@ the card but different contents. A file that cannot be read at all is reported t
   copied. This is what tells a file that has changed from a different picture with the same name.
   It is in the format of the `sha256sum` tool, so `sha256sum -c --ignore-missing checksums.sha256`
   inside a day folder checks that folder without the card.
-- Files that are not photos, video or sound, such as the camera's own index and settings files, are
-  not copied. They are listed before the verdict so you can see exactly what would be lost by
-  formatting. Clutter written by computers (`.Trashes`, `._*`, `System Volume Information`,
-  `Thumbs.db`) is ignored without mention.
+- Index files that the camera keeps for itself are not copied, and only their number is mentioned:
+  Canon's `DCIM/CANONMSC/*.CTG`, Nikon's `NIKON001.DSC`, Sony's `SONYCARD.IND` and `AVF_INFO` folder.
+  Clutter written by computers (`.Trashes`, `._*`, `System Volume Information`, `Thumbs.db`) is
+  ignored without mention.
+- Any other file that is not a photo, video or sound is not copied either, but each one is listed
+  and the verdict reads `SAFE TO FORMAT, unless you want the ... listed above`, so you can see
+  exactly what formatting would discard.
 
 ## How a file is proven
 

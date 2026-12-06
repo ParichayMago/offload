@@ -17,8 +17,11 @@ internal sealed record Shot(IReadOnlyList<ShotFile> Files, DateOnly Day);
 
 internal sealed record UnreadableFolder(string RelativePath, string Reason);
 
+/// <param name="CameraIndexFiles">Not copied and never wanted; see <see cref="FileKinds.IsCameraIndex"/>.</param>
+/// <param name="LeftBehind">Not copied, but nothing we recognise: the owner should be told about each one.</param>
 internal sealed record CardContents(
     IReadOnlyList<Shot> Shots,
+    IReadOnlyList<CardFile> CameraIndexFiles,
     IReadOnlyList<CardFile> LeftBehind,
     IReadOnlyList<UnreadableFolder> UnreadableFolders)
 {
@@ -34,6 +37,7 @@ internal sealed class CardScanner
     private readonly CancellationToken _cancel;
 
     private readonly List<Shot> _shots = new();
+    private readonly List<CardFile> _cameraIndexFiles = new();
     private readonly List<CardFile> _leftBehind = new();
     private readonly List<UnreadableFolder> _unreadable = new();
     private int _filesSeen;
@@ -53,7 +57,7 @@ internal sealed class CardScanner
     {
         var scanner = new CardScanner(Path.GetFullPath(root), dayStarts, progress, cancel);
         scanner.Visit(new DirectoryInfo(scanner._root));
-        return new CardContents(scanner._shots, scanner._leftBehind, scanner._unreadable);
+        return new CardContents(scanner._shots, scanner._cameraIndexFiles, scanner._leftBehind, scanner._unreadable);
     }
 
     private void Visit(DirectoryInfo folder)
@@ -83,8 +87,11 @@ internal sealed class CardScanner
 
     private void GroupIntoShots(List<CardFile> files)
     {
-        var media = files.Where(f => FileKinds.IsMedia(Path.GetExtension(f.FullPath))).ToList();
-        var others = files.Except(media).ToList();
+        var cameraIndex = files.Where(f => FileKinds.IsCameraIndex(f.RelativePath)).ToList();
+        _cameraIndexFiles.AddRange(cameraIndex);
+
+        var media = files.Except(cameraIndex).Where(f => FileKinds.IsMedia(Path.GetExtension(f.FullPath))).ToList();
+        var others = files.Except(cameraIndex).Except(media).ToList();
 
         var byStem = media
             .GroupBy(f => Stem(f), StringComparer.OrdinalIgnoreCase)

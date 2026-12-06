@@ -31,6 +31,22 @@ internal static class FileKinds
     public static bool MayHoldCaptureTime(string extension) => Stills.Contains(extension);
 
     /// <summary>
+    /// Index files a camera keeps for its own use and rebuilds on a freshly formatted card: Canon's
+    /// catalogue (DCIM/CANONMSC/M0100.CTG), Nikon's marker file, Sony's card label and image database.
+    /// The list is kept to files that are certain to be this, so that anything else left behind is reported.
+    /// </summary>
+    public static bool IsCameraIndex(string relativePath)
+    {
+        var name = Path.GetFileName(relativePath);
+        return Path.GetExtension(name).Equals(".ctg", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("NIKON001.DSC", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("SONYCARD.IND", StringComparison.OrdinalIgnoreCase)
+            || relativePath
+                .Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                .Contains("AVF_INFO", StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
     /// Things computers leave on a card that never came from the camera. Dot-files matter most:
     /// macOS writes "._IMG_0001.JPG" next to every picture it touches, and those must not pass for photos.
     /// </summary>
