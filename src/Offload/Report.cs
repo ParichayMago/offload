@@ -24,6 +24,7 @@ internal static class Report
         TextWriter output, CardContents card, IReadOnlyList<FileResult> results, IReadOnlyList<ArchiveWarning> warnings)
     {
         WriteDays(output, results);
+        WriteRenamed(output, results);
         WriteLeftBehind(output, card.LeftBehind);
         WriteWarnings(output, warnings);
 
@@ -78,6 +79,79 @@ internal static class Report
             Add(Outcome.Failed, "FAILED");
             output.WriteLine($"  {Archiver.DayFolderName(day.Key)}   {Files(day.Count()).PadLeft(widest)}   {string.Join(", ", parts)}");
         }
+    }
+
+    /// <summary>
+    /// Names every file that sits in the archive under another name than it has on the card. Runs of
+    /// consecutive numbers are given as a range, so that a second camera body's card stays readable.
+    /// </summary>
+    private static void WriteRenamed(TextWriter output, IReadOnlyList<FileResult> results)
+    {
+        var renamed = results
+            .Where(r => r.ArchivePath is not null && Path.GetFileName(r.ArchivePath) != r.Source.ArchiveName(""))
+            .Select(r => new Renamed(r))
+            .ToList();
+        if (renamed.Count == 0)
+            return;
+
+        output.WriteLine();
+        output.WriteLine(
+            "Stored under a different name from the card's, because that name was already taken in the day's folder " +
+            $"({Files(renamed.Count)}):");
+
+        var runs = new List<List<Renamed>>();
+        foreach (var series in renamed.GroupBy(r => r.Series))
+        {
+            Renamed? previous = null;
+            foreach (var file in series.OrderBy(r => r.Number))
+            {
+                if (previous?.Number is { } before && file.Number == before + 1)
+                    runs[^1].Add(file);
+                else
+                    runs.Add(new List<Renamed> { file });
+                previous = file;
+            }
+        }
+
+        foreach (var run in runs.OrderBy(r => r[0].Day).ThenBy(r => r[0].CardName, StringComparer.OrdinalIgnoreCase))
+        {
+            var (first, last) = (run[0], run[^1]);
+            output.WriteLine(run.Count == 1
+                ? $"  {first.CardName} is in {first.Folder} as {first.ArchiveName}"
+                : $"  {first.CardName} to {last.CardName} are in {first.Folder} as {first.ArchiveName} to {last.ArchiveName} " +
+                  $"({Files(run.Count)})");
+        }
+    }
+
+    private sealed class Renamed
+    {
+        public Renamed(FileResult result)
+        {
+            var source = result.Source;
+            Day = result.Day;
+            CardName = source.ArchiveName("");
+            ArchiveName = Path.GetFileName(result.ArchivePath!);
+
+            // IMG_0001 is "IMG_" and the number 1; files alike in everything but that number form a series.
+            var head = source.Head;
+            var digitsFrom = head.Length;
+            while (digitsFrom > 0 && char.IsAsciiDigit(head[digitsFrom - 1]))
+                digitsFrom--;
+            var digits = head.Length - digitsFrom;
+            Number = digits is > 0 and <= 18 ? long.Parse(head[digitsFrom..], CultureInfo.InvariantCulture) : null;
+
+            var counter = ArchiveName[head.Length..^(source.Tail.Length + source.Extension.Length)];
+            Series = Number is null
+                ? (Day, CardName, 0, "", "", "")
+                : (Day, head[..digitsFrom], digits, counter, source.Tail, source.Extension);
+        }
+
+        public DateOnly Day { get; }
+        public string CardName { get; }
+        public string ArchiveName { get; }
+        public long? Number { get; }
+        public (DateOnly, string, int, string, string, string) Series { get; }
+        public string Folder => Archiver.DayFolderName(Day);
     }
 
     private static void WriteLeftBehind(TextWriter output, IReadOnlyList<CardFile> leftBehind)

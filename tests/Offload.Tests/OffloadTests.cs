@@ -26,6 +26,7 @@ public sealed class OffloadTests : IDisposable
         Assert.Equal(0, exitCode);
         Assert.Contains("SAFE TO FORMAT. All 3 files are in the archive", output);
         Assert.DoesNotContain("CHECK YOUR ARCHIVE", output);
+        Assert.DoesNotContain("different name", output);
         Assert.Equal(
             new[] { "2026-06-13/IMG_0001.CR3", "2026-06-14/IMG_0002.CR3", "2026-06-14/MVI_0003.MP4" },
             _box.ArchiveListing());
@@ -449,6 +450,65 @@ public sealed class OffloadTests : IDisposable
         Assert.Equal(otherCamera, File.ReadAllBytes(_box.InArchive("2026-06-13", "IMG_0001.CR3")));
         Assert.Equal(raw, File.ReadAllBytes(_box.InArchive("2026-06-13", "IMG_0001-2.CR3")));
         Assert.Equal(jpeg, File.ReadAllBytes(_box.InArchive("2026-06-13", "IMG_0001-2.JPG")));
+    }
+
+    [Fact]
+    public void Pictures_stored_under_another_name_are_listed_with_both_names()
+    {
+        foreach (var number in new[] { 1, 2, 3, 5, 9 })
+            _box.OnCard($"DCIM/100CANON/IMG_{number:0000}.JPG", Saturday);
+        _box.Offload();
+        _box.NextCard();
+        foreach (var number in new[] { 1, 2, 3, 4, 5 })
+            _box.OnCard($"DCIM/100CANON/IMG_{number:0000}.JPG", Saturday);
+        _box.OnCard("DCIM/100CANON/IMG_0009.JPG", Sunday);
+
+        var (exitCode, output) = _box.Offload();
+        var (_, laterOutput) = _box.Offload();
+
+        var renamed = string.Join(Environment.NewLine, new[]
+        {
+            "",
+            "  2026-06-13   5 files   {0}",
+            "  2026-06-14    1 file   {1}",
+            "",
+            "Stored under a different name from the card's, because that name was already taken in the day's folder (4 files):",
+            "  IMG_0001.JPG to IMG_0003.JPG are in 2026-06-13 as IMG_0001-2.JPG to IMG_0003-2.JPG (3 files)",
+            "  IMG_0005.JPG is in 2026-06-13 as IMG_0005-2.JPG",
+            "",
+            "SAFE TO FORMAT.",
+        });
+        Assert.Equal(0, exitCode);
+        Assert.Contains(string.Format(renamed, "5 copied", "1 copied"), output);
+        Assert.Contains(string.Format(renamed, "5 already in the archive", "1 already in the archive"), laterOutput);
+    }
+
+    [Fact]
+    public void A_renamed_clip_is_listed_together_with_its_sidecar_and_a_renamed_pair_file_by_file()
+    {
+        _box.OnCard("CLIP/C0003.MP4", Saturday);
+        _box.OnCard("DCIM/IMG_0010.CR3", Saturday);
+        _box.Offload();
+        _box.NextCard();
+        _box.OnCard("CLIP/C0003.MP4", Saturday);
+        _box.OnCard("CLIP/C0003M01.XML", Saturday);
+        _box.OnCard("DCIM/IMG_0010.CR3", Saturday);
+        _box.OnCard("DCIM/IMG_0010.JPG", Saturday);
+        _box.OnCard("DCIM/IMG_0011.CR3", Saturday);
+
+        var (_, output) = _box.Offload();
+
+        Assert.Contains(
+            string.Join(Environment.NewLine, new[]
+            {
+                "Stored under a different name from the card's, because that name was already taken in the day's folder (4 files):",
+                "  C0003.MP4 is in 2026-06-13 as C0003-2.MP4",
+                "  C0003M01.XML is in 2026-06-13 as C0003-2M01.XML",
+                "  IMG_0010.CR3 is in 2026-06-13 as IMG_0010-2.CR3",
+                "  IMG_0010.JPG is in 2026-06-13 as IMG_0010-2.JPG",
+                "",
+            }),
+            output);
     }
 
     [Fact]

@@ -90,7 +90,13 @@ at all is reported too.
   in the same folder.
 - When a different picture with the same name is already in that day's folder (a second camera, or a
   counter that rolled over), the new one is stored as `IMG_0001-2.CR3`, with its JPEG and sidecars
-  renamed to match.
+  renamed to match. The report names every file stored this way, on the run that copies it and on
+  any later run of the same card:
+
+  ```
+  Stored under a different name from the card's, because that name was already taken in the day's folder (13 files):
+    IMG_0001.JPG to IMG_0013.JPG are in 2026-06-13 as IMG_0001-2.JPG to IMG_0013-2.JPG (13 files)
+  ```
 - Each day folder also holds `checksums.sha256`, the checksum of every file as it was when it was
   copied. This is what tells a file that has changed or gone missing from a different picture with
   the same name.

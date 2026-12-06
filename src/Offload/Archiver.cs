@@ -15,7 +15,10 @@ internal enum Outcome
     Failed,
 }
 
-internal sealed record FileResult(CardFile File, DateOnly Day, Outcome Outcome, string? ArchivePath, string? Problem);
+internal sealed record FileResult(ShotFile Source, DateOnly Day, Outcome Outcome, string? ArchivePath, string? Problem)
+{
+    public CardFile File => Source.File;
+}
 
 internal enum Suspicion
 {
@@ -84,7 +87,7 @@ internal sealed class Archiver
         void Fail(ShotFile file, string problem)
         {
             pending.Remove(file);
-            results.Add(new FileResult(file.File, shot.Day, Outcome.Failed, null, problem));
+            results.Add(new FileResult(file, shot.Day, Outcome.Failed, null, problem));
             Finished(file);
         }
 
@@ -140,7 +143,7 @@ internal sealed class Archiver
             var target = Path.Combine(dayFolder, file.ArchiveName(counter));
             if (alreadyThere.Contains(file))
             {
-                results.Add(new FileResult(file.File, shot.Day, Outcome.AlreadyArchived, target, null));
+                results.Add(new FileResult(file, shot.Day, Outcome.AlreadyArchived, target, null));
                 Finished(file);
                 continue;
             }
@@ -150,12 +153,12 @@ internal sealed class Archiver
                 cardHashes.TryGetValue(file, out var earlierHash);
                 var problem = CopyAndProve(file, target, checksums, earlierHash, cancel);
                 results.Add(problem is null
-                    ? new FileResult(file.File, shot.Day, Outcome.Copied, target, null)
-                    : new FileResult(file.File, shot.Day, Outcome.Failed, null, problem));
+                    ? new FileResult(file, shot.Day, Outcome.Copied, target, null)
+                    : new FileResult(file, shot.Day, Outcome.Failed, null, problem));
             }
             catch (Exception e) when (IsFileTrouble(e))
             {
-                results.Add(new FileResult(file.File, shot.Day, Outcome.Failed, null, e.Message));
+                results.Add(new FileResult(file, shot.Day, Outcome.Failed, null, e.Message));
             }
 
             Finished(file);
