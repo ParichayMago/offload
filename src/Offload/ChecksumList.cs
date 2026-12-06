@@ -39,10 +39,17 @@ internal sealed class ChecksumList
 
     public byte[]? Find(string name) => _byName.GetValueOrDefault(name);
 
+    /// <summary>The names under which this exact content has been recorded.</summary>
+    public IEnumerable<string> NamesOf(byte[] hash) =>
+        _byName.Where(entry => entry.Value.AsSpan().SequenceEqual(hash)).Select(entry => entry.Key);
+
     public void Record(string name, byte[] hash)
     {
         // sha256sum escapes these two characters; no camera uses them, so such names just go unrecorded.
         if (name.Contains('\n') || name.Contains('\\'))
+            return;
+
+        if (_byName.TryGetValue(name, out var already) && already.AsSpan().SequenceEqual(hash))
             return;
 
         File.AppendAllText(_path, $"{Convert.ToHexString(hash).ToLowerInvariant()}  {name}\n");

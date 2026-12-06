@@ -28,12 +28,18 @@ internal enum Suspicion
     /// <summary>No checksum on record; it has the name and size of the card's file but other contents.</summary>
     SameSizeButNoRecord,
 
+    /// <summary>The checksum on record says the card's file was archived under this name; it is gone.</summary>
+    MissingCopyOfCardFile,
+
+    /// <summary>A file on record under this name is gone, and it was never the card's file.</summary>
+    MissingAndNotOnThisCard,
+
     CannotBeRead,
 }
 
-/// <summary>A file in the archive that is not, or may not be, what was once copied there.</summary>
+/// <summary>A file in the archive that is not, or may not be, what was once copied there, or is no longer there.</summary>
 /// <param name="ArchivePath">Relative to the archive folder.</param>
-/// <param name="CardCopyName">The name under which the card's own file is now safely beside it, if it is.</param>
+/// <param name="CardCopyName">The name under which the card's own file is now safely in the same folder, if it is.</param>
 /// <param name="Reason">For a file that cannot be read, what the system said.</param>
 internal sealed record ArchiveWarning(string ArchivePath, Suspicion Suspicion, string? CardCopyName, string? Reason);
 
@@ -155,7 +161,7 @@ internal sealed class Archiver
 
         foreach (var suspect in suspects)
         {
-            var cardCopy = suspect.Suspicion == Suspicion.ChangedAndNotOnThisCard
+            var cardCopy = suspect.Suspicion is Suspicion.ChangedAndNotOnThisCard or Suspicion.MissingAndNotOnThisCard
                 ? null
                 : results.FirstOrDefault(r => r.File == suspect.File.File)?.ArchivePath;
             Warn(new ArchiveWarning(
@@ -184,22 +190,37 @@ internal sealed class Archiver
     {
         if (Directory.Exists(target))
             return Name.Taken;
-        if (!File.Exists(target))
-            return Name.Free;
 
-        // With no checksum on record, a different size is all there is to go on: a different picture.
         var name = Path.GetFileName(target);
         var recorded = checksums.Find(name);
+        if (!File.Exists(target))
+        {
+            if (recorded is null)
+                return Name.Free;
+
+            // The checksum list says a file was archived under this name, and it is gone. If it was the
+            // card's file it goes back here. If not, the name stays kept for the missing picture, so that
+            // the card it came from can put it back where it was.
+            if (Same(recorded, CardHash(file, cardHashes, cancel)))
+            {
+                suspects.Add(new Suspect(file, target, Suspicion.MissingCopyOfCardFile));
+                return Name.Free;
+            }
+
+            // A file that was renamed within its folder, as when tidying up after a bad copy, is not missing.
+            var folder = Path.GetDirectoryName(target)!;
+            if (checksums.NamesOf(recorded).Any(other => other != name && File.Exists(Path.Combine(folder, other))))
+                return Name.Free;
+
+            suspects.Add(new Suspect(file, target, Suspicion.MissingAndNotOnThisCard));
+            return Name.Taken;
+        }
+
+        // With no checksum on record, a different size is all there is to go on: a different picture.
         if (recorded is null && new FileInfo(target).Length != file.File.Length)
             return Name.Taken;
 
-        _progress?.Invoke(file.File.RelativePath, _bytesDone);
-        if (!cardHashes.TryGetValue(file, out var onCard))
-        {
-            using var card = OpenForReading(file.File.FullPath);
-            cardHashes[file] = onCard = Hash(card, cancel);
-        }
-
+        var onCard = CardHash(file, cardHashes, cancel);
         byte[] inArchive;
         try
         {
@@ -214,8 +235,7 @@ internal sealed class Archiver
         if (Same(inArchive, onCard))
         {
             // Files archived before checksums were kept, or put there by hand, are taken on once proven.
-            if (recorded is null || !Same(recorded, onCard))
-                checksums.Record(name, onCard);
+            checksums.Record(name, onCard);
             return Name.HoldsThisFile;
         }
 
@@ -226,6 +246,18 @@ internal sealed class Archiver
                 file, target, Same(recorded, onCard) ? Suspicion.ChangedCopyOfCardFile : Suspicion.ChangedAndNotOnThisCard));
 
         return Name.Taken;
+    }
+
+    private byte[] CardHash(ShotFile file, Dictionary<ShotFile, byte[]> cardHashes, CancellationToken cancel)
+    {
+        if (!cardHashes.TryGetValue(file, out var hash))
+        {
+            _progress?.Invoke(file.File.RelativePath, _bytesDone);
+            using var card = OpenForReading(file.File.FullPath);
+            cardHashes[file] = hash = Hash(card, cancel);
+        }
+
+        return hash;
     }
 
     private void Warn(ArchiveWarning warning)

@@ -39,23 +39,30 @@ same goes after an interruption (Ctrl+C, a pulled cable): run the same command a
 
 The card is only ever read. No picture in the archive is ever overwritten or deleted.
 
-## When a file in the archive has gone bad
+## When the archive is not as it was left
 
-Running the command again with the card still in hand also checks the archive. A file that is no
-longer what was copied is named just above the verdict:
+Running the command again with the card still in hand also checks the archive. A file that has
+changed or gone missing since it was copied is named just above the verdict:
 
 ```
-CHECK YOUR ARCHIVE. 1 file in it may have gone bad:
+CHECK YOUR ARCHIVE. 2 files in it are not as they should be:
+  2026-06-12/IMG_9970.JPG was missing from the archive. It has been copied from this card again.
   2026-06-13/IMG_9982.JPG has changed since it was copied from this card. Unless you edited it yourself, it has gone bad. A good copy from the card is beside it as IMG_9982-2.JPG.
 ```
 
-The changed file is left alone, because offload cannot tell damage from an edit you made on purpose.
-The card's file is stored beside it and proven like any other, so the verdict on the card can still
-be `SAFE TO FORMAT`. To tidy up, delete the bad file and give the `-2` copy the original name.
+- A missing file is put back from the card under its old name. That includes pictures you deleted
+  from the archive on purpose, if you run their card again.
+- A changed file is left alone, because offload cannot tell damage from an edit you made on purpose.
+  The card's file is stored beside it. To tidy up, delete the bad file and give the `-2` copy the
+  original name.
+- Either way the card's file ends up in the archive and is proven like any other, so the verdict on
+  the card can still be `SAFE TO FORMAT`.
 
-This works from the checksum recorded when each file was copied (see below). A file that was put in
-the archive before checksums were kept is reported when it has the same name and size as a file on
-the card but different contents. A file that cannot be read at all is reported too.
+This works from the checksum recorded when each file was copied (see below), and only for files
+that share a name with something on the card being run. A file that was put in the archive before
+checksums were kept cannot be noticed as missing. If such a file has changed, it is reported when it
+has the same name and size as a file on the card but different contents. A file that cannot be read
+at all is reported too.
 
 ## What ends up where
 
@@ -68,7 +75,8 @@ the card but different contents. A file that cannot be read at all is reported t
   counter that rolled over), the new one is stored as `IMG_0001-2.CR3`, with its JPEG and sidecars
   renamed to match.
 - Each day folder also holds `checksums.sha256`, the checksum of every file as it was when it was
-  copied. This is what tells a file that has changed from a different picture with the same name.
+  copied. This is what tells a file that has changed or gone missing from a different picture with
+  the same name.
   It is in the format of the `sha256sum` tool, so `sha256sum -c --ignore-missing checksums.sha256`
   inside a day folder checks that folder without the card.
 - Index files that the camera keeps for itself are not copied, and only their number is mentioned:

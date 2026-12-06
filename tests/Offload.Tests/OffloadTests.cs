@@ -25,6 +25,7 @@ public sealed class OffloadTests : IDisposable
 
         Assert.Equal(0, exitCode);
         Assert.Contains("SAFE TO FORMAT. All 3 files are in the archive", output);
+        Assert.DoesNotContain("CHECK YOUR ARCHIVE", output);
         Assert.Equal(
             new[] { "2026-06-13/IMG_0001.CR3", "2026-06-14/IMG_0002.CR3", "2026-06-14/MVI_0003.MP4" },
             _box.ArchiveListing());
@@ -127,7 +128,7 @@ public sealed class OffloadTests : IDisposable
         var (laterExitCode, laterOutput) = _box.Offload();
 
         var warning =
-            "CHECK YOUR ARCHIVE. 1 file in it may have gone bad:" + Environment.NewLine +
+            "CHECK YOUR ARCHIVE. 1 file in it is not as it should be:" + Environment.NewLine +
             $"  {Path.Combine("2026-06-13", "IMG_0001.CR3")} has changed since it was copied from this card. " +
             "Unless you edited it yourself, it has gone bad. A good copy from the card is beside it as IMG_0001-2.CR3.";
         Assert.Equal(0, exitCode);
@@ -176,10 +177,108 @@ public sealed class OffloadTests : IDisposable
             "different contents, and no checksum was recorded for it. If it was copied from this card, it has gone bad. " +
             "The card's file is beside it as IMG_0001-2.CR3.";
         Assert.Equal(0, exitCode);
-        Assert.Contains("CHECK YOUR ARCHIVE. 1 file in it may have gone bad:", output);
+        Assert.Contains("CHECK YOUR ARCHIVE. 1 file in it is not as it should be:", output);
         Assert.Contains(warning, output);
         Assert.Contains(warning, laterOutput);
         Assert.Equal(new[] { "2026-06-13/IMG_0001-2.CR3", "2026-06-13/IMG_0001.CR3" }, _box.ArchiveListing());
+    }
+
+    [Fact]
+    public void A_picture_missing_from_the_archive_is_named_and_put_back()
+    {
+        var onCard = _box.OnCard("DCIM/IMG_0001.CR3", Saturday);
+        _box.OnCard("DCIM/IMG_0002.CR3", Saturday);
+        _box.Offload();
+        var archived = _box.InArchive("2026-06-13", "IMG_0001.CR3");
+        File.Delete(archived);
+
+        var (exitCode, output) = _box.Offload();
+        var (_, laterOutput) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains(
+            "CHECK YOUR ARCHIVE. 1 file in it is not as it should be:" + Environment.NewLine +
+            $"  {Path.Combine("2026-06-13", "IMG_0001.CR3")} was missing from the archive. It has been copied from this card again." +
+            Environment.NewLine,
+            output);
+        Assert.Contains("1 copied, 1 already in the archive", output);
+        Assert.Contains("SAFE TO FORMAT", output);
+        Assert.Equal(onCard, File.ReadAllBytes(archived));
+        Assert.DoesNotContain("CHECK YOUR ARCHIVE", laterOutput);
+        Assert.Equal(2, File.ReadAllLines(_box.InArchive("2026-06-13", "checksums.sha256")).Length);
+    }
+
+    [Fact]
+    public void A_missing_picture_from_another_card_is_named_and_its_name_is_kept_for_it()
+    {
+        var firstCamera = _box.OnCard("DCIM/DSC00001.ARW", Saturday);
+        _box.Offload();
+        _box.NextCard();
+        var secondCamera = _box.OnCard("DCIM/DSC00001.ARW", Saturday);
+        _box.Offload();
+        File.Delete(_box.InArchive("2026-06-13", "DSC00001.ARW"));
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains(
+            $"  {Path.Combine("2026-06-13", "DSC00001.ARW")} is missing from the archive. It was a different picture " +
+            "from the one with this name on the card, so this card cannot put it back.",
+            output);
+        Assert.Contains("1 already in the archive", output);
+        Assert.Equal(new[] { "2026-06-13/DSC00001-2.ARW" }, _box.ArchiveListing());
+
+        _box.NextCard();
+        _box.OnCard("DCIM/DSC00001.ARW", Saturday, firstCamera);
+        var (_, firstCardOutput) = _box.Offload();
+
+        Assert.Contains("was missing from the archive. It has been copied from this card again.", firstCardOutput);
+        Assert.Equal(firstCamera, File.ReadAllBytes(_box.InArchive("2026-06-13", "DSC00001.ARW")));
+        Assert.Equal(secondCamera, File.ReadAllBytes(_box.InArchive("2026-06-13", "DSC00001-2.ARW")));
+        Assert.Equal(new[] { "2026-06-13/DSC00001-2.ARW", "2026-06-13/DSC00001.ARW" }, _box.ArchiveListing());
+    }
+
+    [Fact]
+    public void Tidying_up_after_a_bad_copy_does_not_leave_a_picture_looking_missing()
+    {
+        var firstCamera = _box.OnCard("DCIM/DSC00001.ARW", Saturday);
+        _box.Offload();
+        var archived = _box.InArchive("2026-06-13", "DSC00001.ARW");
+        File.WriteAllBytes(archived, firstCamera[..^1]);
+        _box.Offload();
+        File.Move(_box.InArchive("2026-06-13", "DSC00001-2.ARW"), archived, overwrite: true);
+        _box.NextCard();
+        var secondCamera = _box.OnCard("DCIM/DSC00001.ARW", Saturday);
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.DoesNotContain("CHECK YOUR ARCHIVE", output);
+        Assert.Equal(firstCamera, File.ReadAllBytes(archived));
+        Assert.Equal(secondCamera, File.ReadAllBytes(_box.InArchive("2026-06-13", "DSC00001-2.ARW")));
+    }
+
+    [Fact]
+    public void A_missing_raw_whose_JPEG_has_changed_is_named_with_where_the_cards_file_went()
+    {
+        _box.OnCard("DCIM/IMG_0001.CR3", Saturday);
+        var jpeg = _box.OnCard("DCIM/IMG_0001.JPG", Saturday);
+        _box.Offload();
+        File.Delete(_box.InArchive("2026-06-13", "IMG_0001.CR3"));
+        File.WriteAllBytes(_box.InArchive("2026-06-13", "IMG_0001.JPG"), jpeg[..^1]);
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("CHECK YOUR ARCHIVE. 2 files in it are not as they should be:", output);
+        Assert.Contains(
+            $"  {Path.Combine("2026-06-13", "IMG_0001.CR3")} was missing from the archive. " +
+            "The card's file is now in the archive as IMG_0001-2.CR3.",
+            output);
+        Assert.Contains("A good copy from the card is beside it as IMG_0001-2.JPG.", output);
+        Assert.Equal(
+            new[] { "2026-06-13/IMG_0001-2.CR3", "2026-06-13/IMG_0001-2.JPG", "2026-06-13/IMG_0001.JPG" },
+            _box.ArchiveListing());
     }
 
     [Theory]
@@ -213,7 +312,7 @@ public sealed class OffloadTests : IDisposable
         var (exitCode, output) = _box.Offload();
 
         Assert.Equal(0, exitCode);
-        Assert.Contains("CHECK YOUR ARCHIVE. 1 file in it may have gone bad:", output);
+        Assert.Contains("CHECK YOUR ARCHIVE. 1 file in it is not as it should be:", output);
         Assert.Contains(
             $"  {Path.Combine("2026-06-13", "DSC00001.ARW")} has changed since it was copied into the archive. " +
             "Unless you edited it yourself, it has gone bad. It was a different picture from the one with this name " +
@@ -233,7 +332,7 @@ public sealed class OffloadTests : IDisposable
         var (exitCode, output) = _box.Offload();
 
         Assert.Equal(0, exitCode);
-        Assert.Contains("CHECK YOUR ARCHIVE. 1 file in it may have gone bad:", output);
+        Assert.Contains("CHECK YOUR ARCHIVE. 1 file in it is not as it should be:", output);
         Assert.Contains($"  {Path.Combine("2026-06-13", "IMG_0001.CR3")} could not be read (", output);
         Assert.Contains("The card's file is beside it as IMG_0001-2.CR3.", output);
         Assert.Equal(onCard, File.ReadAllBytes(_box.InArchive("2026-06-13", "IMG_0001-2.CR3")));

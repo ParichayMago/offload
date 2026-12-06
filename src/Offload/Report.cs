@@ -98,34 +98,45 @@ internal static class Report
             return;
 
         output.WriteLine();
-        output.WriteLine($"CHECK YOUR ARCHIVE. {(warnings.Count == 1 ? "1 file" : $"{Count(warnings.Count)} files")} in it may have gone bad:");
+        output.WriteLine(warnings.Count == 1
+            ? "CHECK YOUR ARCHIVE. 1 file in it is not as it should be:"
+            : $"CHECK YOUR ARCHIVE. {Count(warnings.Count)} files in it are not as they should be:");
         WriteList(output, warnings.Select(Describe).ToList());
     }
 
     private static string Describe(ArchiveWarning warning)
     {
-        var unlessEdited = "Unless you edited it yourself, it has gone bad.";
-        var what = warning.Suspicion switch
+        const string UnlessEdited = "Unless you edited it yourself, it has gone bad.";
+        const string NotOnThisCard = "It was a different picture from the one with this name on the card, so this card cannot";
+
+        var path = warning.ArchivePath;
+        var cardCopy = warning.CardCopyName;
+        var besideIt = cardCopy is null ? "" : $" The card's file is beside it as {cardCopy}.";
+
+        return warning.Suspicion switch
         {
             Suspicion.ChangedCopyOfCardFile =>
-                $"has changed since it was copied from this card. {unlessEdited}",
+                $"{path} has changed since it was copied from this card. {UnlessEdited}" +
+                (cardCopy is null ? "" : $" A good copy from the card is beside it as {cardCopy}."),
+
             Suspicion.ChangedAndNotOnThisCard =>
-                $"has changed since it was copied into the archive. {unlessEdited} " +
-                "It was a different picture from the one with this name on the card, so this card cannot replace it.",
+                $"{path} has changed since it was copied into the archive. {UnlessEdited} {NotOnThisCard} replace it.",
+
             Suspicion.SameSizeButNoRecord =>
-                "has the same name and size as a file on this card but different contents, and no checksum " +
-                "was recorded for it. If it was copied from this card, it has gone bad.",
-            _ => $"could not be read ({warning.Reason}), so it could not be compared with the card.",
-        };
+                $"{path} has the same name and size as a file on this card but different contents, and no checksum " +
+                $"was recorded for it. If it was copied from this card, it has gone bad.{besideIt}",
 
-        var whereGoodCopyIs = (warning.Suspicion, warning.CardCopyName) switch
-        {
-            (_, null) => "",
-            (Suspicion.ChangedCopyOfCardFile, var name) => $" A good copy from the card is beside it as {name}.",
-            (_, var name) => $" The card's file is beside it as {name}.",
-        };
+            Suspicion.MissingCopyOfCardFile =>
+                $"{path} was missing from the archive." +
+                (cardCopy is null ? ""
+                    : cardCopy == Path.GetFileName(path) ? " It has been copied from this card again."
+                    : $" The card's file is now in the archive as {cardCopy}."),
 
-        return $"{warning.ArchivePath} {what}{whereGoodCopyIs}";
+            Suspicion.MissingAndNotOnThisCard =>
+                $"{path} is missing from the archive. {NotOnThisCard} put it back.",
+
+            _ => $"{path} could not be read ({warning.Reason}), so it could not be compared with the card.{besideIt}",
+        };
     }
 
     private static void WriteList(TextWriter output, IReadOnlyList<string> lines)
