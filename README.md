@@ -114,4 +114,5 @@ ln -s "$PWD/build/publish/Offload/release/offload" ~/.local/bin/offload
 ```
 
 Everything the build produces goes into `build/` at the top of the repository (set in
-`Directory.Build.props`); there are no `bin` or `obj` folders next to the sources.
+`Directory.Build.props`); there are no `bin` or `obj` folders next to the sources. The tests make
+their small test cards in `build/test-cards/` and remove them when they finish.

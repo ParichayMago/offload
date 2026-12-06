@@ -3,10 +3,13 @@ using System.Text;
 
 namespace Offload.Tests;
 
-/// <summary>A throwaway card and archive on disk.</summary>
+/// <summary>
+/// A throwaway card and archive. They live in build/test-cards inside the project, never elsewhere on
+/// the disk, and are removed when the test ends. Keep the files put on them small.
+/// </summary>
 internal sealed class Sandbox : IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "offload-tests-" + Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(TestCardsFolder(), Guid.NewGuid().ToString("N"));
     private int _seed;
 
     public Sandbox()
@@ -104,6 +107,14 @@ internal sealed class Sandbox : IDisposable
         BinaryPrimitives.WriteUInt32LittleEndian(at[6..], count);
         BinaryPrimitives.WriteUInt32LittleEndian(at[10..], value);
         BinaryPrimitives.WriteUInt32LittleEndian(at[14..], 0);
+    }
+
+    private static string TestCardsFolder()
+    {
+        var folder = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(folder.FullName, "Directory.Build.props")))
+            folder = folder.Parent ?? throw new InvalidOperationException("The tests must run from inside the project folder.");
+        return Path.Combine(folder.FullName, "build", "test-cards");
     }
 
     public void Dispose()
