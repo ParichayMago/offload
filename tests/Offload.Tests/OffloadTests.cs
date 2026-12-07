@@ -882,7 +882,7 @@ public sealed class OffloadTests : IDisposable
     }
 
     [Fact]
-    public void Stopping_part_way_says_do_not_format()
+    public void Stopping_while_the_card_is_still_being_looked_through_says_nothing_was_copied()
     {
         _box.OnCard("DCIM/IMG_0001.CR3", Saturday);
         var output = new StringWriter();
@@ -890,8 +890,86 @@ public sealed class OffloadTests : IDisposable
         var exitCode = Program.Run(new[] { _box.Card, _box.Archive }, output, cancel: new CancellationToken(canceled: true));
 
         Assert.Equal(130, exitCode);
-        Assert.Contains("DO NOT FORMAT THIS CARD", output.ToString());
+        Assert.EndsWith(
+            string.Join(Environment.NewLine,
+                "Stopped before finishing. DO NOT FORMAT THIS CARD.",
+                "The card was still being looked through, so nothing had been copied yet.",
+                "Run the same command again to carry on; files already in the archive are not copied twice.",
+                ""),
+            output.ToString());
         Assert.Empty(_box.ArchiveListing());
+    }
+
+    [Fact]
+    public void Stopping_part_way_through_the_copy_says_how_far_it_got()
+    {
+        _box.OnCard("DCIM/IMG_0001.CR3", Saturday);
+        _box.OnCard("DCIM/IMG_0002.CR3", Saturday);
+        _box.OnCard("DCIM/IMG_0003.CR3", Saturday);
+        _box.OnCard("DCIM/IMG_0003.JPG", Saturday);
+        _box.OnCard("DCIM/IMG_0004.CR3", Saturday);
+        _box.OnCard("DCIM/IMG_0005.CR3", Saturday);
+        var card = CardScanner.Scan(_box.Card, TimeSpan.Zero);
+        using var ctrlC = new CancellationTokenSource();
+        var archiver = new Archiver(_box.Archive)
+        {
+            BeforeReadBack = partial =>
+            {
+                if (partial.Contains("IMG_0003.JPG"))
+                    ctrlC.Cancel();
+            },
+        };
+
+        var results = archiver.Archive(card, ctrlC.Token);
+        var output = new StringWriter();
+        var safe = Report.Write(output, card, results, archiver.Warnings, archiver.Redated, archiver.Stopped);
+
+        Assert.False(safe);
+        Assert.Equal(
+            string.Join(Environment.NewLine,
+                "  2026-06-13   3 files   3 copied",
+                "",
+                "Stopped before finishing. DO NOT FORMAT THIS CARD.",
+                "The copy got through 3 of the card's 6 files: they are in the archive and verified. The other 3 are still to do.",
+                "Run the same command again to carry on; files already in the archive are not copied twice.",
+                ""),
+            output.ToString());
+        Assert.Equal(
+            new[] { "2026-06-13/IMG_0001.CR3", "2026-06-13/IMG_0002.CR3", "2026-06-13/IMG_0003.CR3" },
+            _box.ArchiveListing());
+    }
+
+    [Fact]
+    public void A_run_stopped_during_the_copy_reports_through_the_program_and_exits_as_interrupted()
+    {
+        _box.OnCard("DCIM/IMG_0001.CR3", Saturday);
+        _box.OnCard("DCIM/IMG_0002.CR3", Saturday);
+        var output = new StringWriter();
+        using var ctrlC = new CancellationTokenSource();
+
+        var exitCode = Program.Run(new[] { _box.Card, _box.Archive }, output, new StopsWhenTheCopyShowsProgress(ctrlC), ctrlC.Token);
+
+        Assert.Equal(130, exitCode);
+        Assert.EndsWith(
+            string.Join(Environment.NewLine,
+                "Found 2 files to archive (10 KB) from 1 shooting day.",
+                "",
+                "Stopped before finishing. DO NOT FORMAT THIS CARD.",
+                "The copy had not got through any of the card's files yet: all 2 are still to do.",
+                "Run the same command again to carry on; files already in the archive are not copied twice.",
+                ""),
+            output.ToString());
+        Assert.Empty(_box.ArchiveListing());
+    }
+
+    /// <summary>Stands in for the terminal's progress line, and for the Ctrl+C pressed on seeing the copy's first percentage.</summary>
+    private sealed class StopsWhenTheCopyShowsProgress(CancellationTokenSource ctrlC) : StringWriter
+    {
+        public override void Write(string? value)
+        {
+            if (value?.Contains('%') == true)
+                ctrlC.Cancel();
+        }
     }
 
     [Fact]
@@ -1183,7 +1261,7 @@ public sealed class OffloadTests : IDisposable
         var results = archiver.Archive(card);
 
         Assert.Equal(new[] { Outcome.Copied }, results.Select(r => r.Outcome));
-        Assert.Equal(Gone.Card, archiver.Stopped?.Gone);
+        Assert.Equal(StopReason.CardGone, archiver.Stopped?.Reason);
         Assert.Equal(Saturday, File.GetLastWriteTime(_box.InArchive("2026-06-13", "IMG_0001.JPG")));
     }
 

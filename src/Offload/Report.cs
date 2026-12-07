@@ -20,7 +20,7 @@ internal static class Report
 
     /// <summary>Prints what happened and the verdict.</summary>
     /// <param name="redated">Archive files whose impossible date was replaced by the card's.</param>
-    /// <param name="stopped">Set when the card or the archive went away and the run stopped there.</param>
+    /// <param name="stopped">Set when the run ended before the last file.</param>
     /// <returns>True when every file is proven to be in the archive.</returns>
     public static bool Write(
         TextWriter output, CardContents card, IReadOnlyList<FileResult> results, IReadOnlyList<ArchiveWarning> warnings,
@@ -71,22 +71,36 @@ internal static class Report
         return true;
     }
 
-    /// <param name="secured">How many files were proven to be in the archive before the card or the archive went.</param>
-    /// <param name="earlierProblems">What went wrong while both were still there.</param>
+    /// <param name="secured">How many files were proven to be in the archive before the run stopped.</param>
+    /// <param name="earlierProblems">What had gone wrong by then.</param>
     private static void WriteStopped(
         TextWriter output, CardContents card, EarlyStop stopped, int secured, IReadOnlyList<string> earlierProblems)
     {
-        var archiveGone = stopped.Gone == Gone.Archive;
-        var reached = stopped.At.RelativePath;
+        var archiveGone = stopped.Reason == StopReason.ArchiveGone;
         var total = card.FileCount;
         var toDo = total - secured;
 
-        output.WriteLine($"Stopped: the {(archiveGone ? "archive" : "card")} is gone. DO NOT FORMAT THIS CARD.");
-        output.WriteLine(archiveGone
-            ? $"The archive was no longer at {stopped.Folder} when the copy reached {reached}. " +
-              "Check that its drive is still connected."
-            : $"{stopped.Folder} could no longer be read when the copy reached {reached}. " +
-              "The card or its reader has probably come unplugged.");
+        switch (stopped.Reason)
+        {
+            case StopReason.ArchiveGone:
+                output.WriteLine("Stopped: the archive is gone. DO NOT FORMAT THIS CARD.");
+                output.WriteLine(
+                    $"The archive was no longer at {stopped.Folder} when the copy reached {stopped.At!.RelativePath}. " +
+                    "Check that its drive is still connected.");
+                break;
+
+            case StopReason.CardGone:
+                output.WriteLine("Stopped: the card is gone. DO NOT FORMAT THIS CARD.");
+                output.WriteLine(
+                    $"{stopped.Folder} could no longer be read when the copy reached {stopped.At!.RelativePath}. " +
+                    "The card or its reader has probably come unplugged.");
+                break;
+
+            default:
+                output.WriteLine("Stopped before finishing. DO NOT FORMAT THIS CARD.");
+                break;
+        }
+
         output.WriteLine(secured == 0
             ? "The copy had not got through any of the card's files yet: " +
               $"{(total == 1 ? "its 1 file is" : $"all {Count(total)} are")} still to do."
@@ -98,15 +112,24 @@ internal static class Report
 
         if (earlierProblems.Count > 0)
         {
+            var before = stopped.Reason switch
+            {
+                StopReason.ArchiveGone => "Before the archive went",
+                StopReason.CardGone => "Before the card went",
+                _ => "Before it was stopped",
+            };
             output.WriteLine(
-                $"Before the {(archiveGone ? "archive" : "card")} went, " +
-                $"{(earlierProblems.Count == 1 ? "1 item" : $"{Count(earlierProblems.Count)} items")} could not be copied:");
+                $"{before}, {(earlierProblems.Count == 1 ? "1 item" : $"{Count(earlierProblems.Count)} items")} could not be copied:");
             WriteList(output, earlierProblems);
         }
 
-        output.WriteLine(
-            $"{(archiveGone ? "Bring the archive back" : "Put the card back in")} and run the same command again to carry on; " +
-            "files already in the archive are not copied twice.");
+        var first = stopped.Reason switch
+        {
+            StopReason.ArchiveGone => "Bring the archive back and run",
+            StopReason.CardGone => "Put the card back in and run",
+            _ => "Run",
+        };
+        output.WriteLine($"{first} the same command again to carry on; files already in the archive are not copied twice.");
     }
 
     private static void WriteDays(TextWriter output, IReadOnlyList<FileResult> results)

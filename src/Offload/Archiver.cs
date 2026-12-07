@@ -53,16 +53,19 @@ internal enum Suspicion
 /// <param name="Reason">For a file that cannot be read, what the system said.</param>
 internal sealed record ArchiveWarning(string ArchivePath, Suspicion Suspicion, string? CardCopyName, string? Reason);
 
-internal enum Gone
+internal enum StopReason
 {
-    Card,
-    Archive,
+    CardGone,
+    ArchiveGone,
+
+    /// <summary>Stopped from outside, as with Ctrl+C.</summary>
+    Interrupted,
 }
 
-/// <summary>A run that ended before the last file because the card or the archive went away.</summary>
+/// <summary>A run that ended before the last file.</summary>
 /// <param name="Folder">The folder of the card or the archive that went.</param>
-/// <param name="At">The file the copy had reached.</param>
-internal sealed record EarlyStop(Gone Gone, string Folder, CardFile At);
+/// <param name="At">The file the copy had reached when the card or the archive went.</param>
+internal sealed record EarlyStop(StopReason Reason, string? Folder = null, CardFile? At = null);
 
 /// <summary>Copies shots into day folders and proves each copy against the card.</summary>
 internal sealed class Archiver
@@ -111,24 +114,36 @@ internal sealed class Archiver
     /// <summary>Archive files, relative to the archive folder, whose impossible date was replaced by the card's.</summary>
     public IReadOnlyList<string> Redated => _redated;
 
-    /// <summary>Set when the card or the archive went away and the run stopped there.</summary>
+    /// <summary>Set when the run ended before the last file.</summary>
     public EarlyStop? Stopped { get; private set; }
 
     /// <summary>
     /// Archives every shot on the card, in order. When a file fails and the card or the archive turns out
-    /// to be gone, the run stops there, because every file after it would fail the same way.
+    /// to be gone, the run stops there, because every file after it would fail the same way. A run that
+    /// is cancelled stops too, and what it had finished is returned like any other result.
     /// </summary>
     public IReadOnlyList<FileResult> Archive(CardContents card, CancellationToken cancel = default)
     {
         var results = new List<FileResult>();
         foreach (var shot in card.Shots)
         {
-            var ofShot = Archive(shot, cancel);
+            var ofShot = new List<FileResult>();
+            try
+            {
+                Archive(shot, ofShot, cancel);
+            }
+            catch (OperationCanceledException)
+            {
+                Stopped = new EarlyStop(StopReason.Interrupted);
+                results.AddRange(ofShot);
+                break;
+            }
+
             var failed = ofShot.FirstOrDefault(r => r.Outcome == Outcome.Failed);
             if (failed is not null && WhatIsGone(card) is { } gone)
             {
                 // What failed in this shot failed for want of the card or the archive, so it counts as not reached.
-                Stopped = new EarlyStop(gone, gone == Gone.Archive ? _archiveRoot : card.Root, failed.File);
+                Stopped = new EarlyStop(gone, gone == StopReason.ArchiveGone ? _archiveRoot : card.Root, failed.File);
                 results.AddRange(ofShot.Where(r => r.Outcome != Outcome.Failed));
                 break;
             }
@@ -139,11 +154,11 @@ internal sealed class Archiver
         return results;
     }
 
-    public IReadOnlyList<FileResult> Archive(Shot shot, CancellationToken cancel = default)
+    /// <param name="results">Filled as each file is dealt with, so that it holds what was done if the run is cancelled.</param>
+    private void Archive(Shot shot, List<FileResult> results, CancellationToken cancel)
     {
         var folderName = _dayFolders.NameFor(shot.Day);
         var dayFolder = Path.Combine(_archiveRoot, folderName);
-        var results = new List<FileResult>();
         var cardHashes = new Dictionary<ShotFile, byte[]>();
         var pending = shot.Files.ToList();
 
@@ -158,7 +173,7 @@ internal sealed class Archiver
         {
             foreach (var file in pending.ToList())
                 Fail(file, ArchiveGone);
-            return results;
+            return;
         }
 
         ChecksumList checksums;
@@ -171,7 +186,7 @@ internal sealed class Archiver
         {
             foreach (var file in pending.ToList())
                 Fail(file, e.Message);
-            return results;
+            return;
         }
 
         // Two cameras, or one camera whose counter has rolled over, can produce different pictures with the
@@ -241,7 +256,7 @@ internal sealed class Archiver
 
         // With the archive gone, all that looked wrong with this shot's files in it is that they were not there.
         if (results.Any(r => r.Outcome == Outcome.Failed) && ArchiveIsGone())
-            return results;
+            return;
 
         foreach (var suspect in suspects)
         {
@@ -252,8 +267,6 @@ internal sealed class Archiver
                 Path.GetRelativePath(_archiveRoot, suspect.ArchivePath), suspect.Suspicion,
                 cardCopy is null ? null : Path.GetRelativePath(dayFolder, cardCopy), suspect.Reason));
         }
-
-        return results;
     }
 
     /// <summary>
@@ -264,8 +277,8 @@ internal sealed class Archiver
         !Directory.Exists(_archiveRoot)
         || (_atTopOfArchive.Count > 0 && !_atTopOfArchive.Any(name => Path.Exists(Path.Combine(_archiveRoot, name))));
 
-    private Gone? WhatIsGone(CardContents card) =>
-        ArchiveIsGone() ? Gone.Archive : card.IsGone() ? Gone.Card : null;
+    private StopReason? WhatIsGone(CardContents card) =>
+        ArchiveIsGone() ? StopReason.ArchiveGone : card.IsGone() ? StopReason.CardGone : null;
 
     private enum Name
     {

@@ -154,12 +154,15 @@ internal static class Program
             var results = archiver.Archive(card, cancel);
             status.Clear();
 
-            return Report.Write(output, card, results, archiver.Warnings, archiver.Redated, archiver.Stopped) ? Safe : NotSafe;
+            var safe = Report.Write(output, card, results, archiver.Warnings, archiver.Redated, archiver.Stopped);
+            return archiver.Stopped?.Reason == StopReason.Interrupted ? Interrupted : safe ? Safe : NotSafe;
         }
         catch (OperationCanceledException)
         {
+            // Once the copy has begun, the archiver keeps what it had finished and the report says how far it got.
             status.Clear();
             output.WriteLine("Stopped before finishing. DO NOT FORMAT THIS CARD.");
+            output.WriteLine("The card was still being looked through, so nothing had been copied yet.");
             output.WriteLine("Run the same command again to carry on; files already in the archive are not copied twice.");
             return Interrupted;
         }

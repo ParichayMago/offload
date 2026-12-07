@@ -39,6 +39,16 @@ Run it once per card, into the same archive. Running it again on a card you have
 safe and useful: nothing is copied twice, and every file is compared with the archive again. The
 same goes after an interruption (Ctrl+C, a pulled cable): run the same command and it carries on.
 
+A run stopped with Ctrl+C says how far it got before it ends:
+
+```
+  2026-06-13   240 files   240 copied
+
+Stopped before finishing. DO NOT FORMAT THIS CARD.
+The copy got through 240 of the card's 700 files: they are in the archive and verified. The other 460 are still to do.
+Run the same command again to carry on; files already in the archive are not copied twice.
+```
+
 The card is only ever read. No picture in the archive is ever overwritten or deleted.
 
 ## Two cards at once
