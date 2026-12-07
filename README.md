@@ -114,9 +114,21 @@ at all is reported too.
 
 - Day folders are named `2026-06-13`. Files keep their names and sit directly in the day folder.
 - Any folder whose name starts with the date is that day's folder, so you can rename one to
-  `2026-06-13 Hartley wedding`, or make it yourself beforehand, and offload uses it. Pictures you
-  put there by hand are recognised and not copied again, as long as they sit directly in the folder
-  and not in a folder inside it.
+  `2026-06-13 Hartley wedding`, or make it yourself beforehand, and offload uses it.
+- Pictures you put in a day folder by hand are recognised and not copied again. So are pictures in
+  folders inside it, at any depth: a card's whole `100CANON` folder dragged in, or a day you sorted
+  into folders after it was copied. A picture counts as the card's when it has the same name and,
+  read in full, the same contents. The report says which folders hold them, so that you do not throw
+  one away thinking the pictures are beside it:
+
+  ```
+  Already in the archive in a folder inside the day's folder, so not copied again (13 files):
+    2026-06-13 Hartley wedding/100CANON: 13 files
+  ```
+
+  The checks for changed and missing files described above only cover the day folder itself. A
+  picture in a folder inside it that no longer matches the card is simply not counted, and the
+  card's file is copied into the day folder.
 - If two folders start with the same date, offload stops before copying and names them, because it
   cannot tell which one the day's pictures belong in.
 - The day comes from the capture time stored inside the picture. Video, sound, and pictures that do
@@ -136,7 +148,8 @@ at all is reported too.
   copied. This is what tells a file that has changed or gone missing from a different picture with
   the same name.
   It is in the format of the `sha256sum` tool, so `sha256sum -c --ignore-missing checksums.sha256`
-  inside a day folder checks that folder without the card.
+  inside a day folder checks that folder without the card. Pictures found in folders inside the day
+  folder are listed with their folder, as `100CANON/IMG_0001.JPG`.
 - Index files that the camera keeps for itself are not copied, and only their number is mentioned:
   Canon's `DCIM/CANONMSC/*.CTG`, Nikon's `NIKON001.DSC`, Sony's `SONYCARD.IND` and `AVF_INFO` folder.
   Clutter written by computers (`.Trashes`, `._*`, `System Volume Information`, `Thumbs.db`) is

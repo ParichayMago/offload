@@ -292,6 +292,34 @@ internal static class Program
             "name no longer starts with the date.";
     }
 
+    /// <summary>
+    /// The size of the card's files that the archive does not seem to have yet, going by name and size:
+    /// in the day's folder, or in a folder inside it.
+    /// </summary>
+    internal static long BytesStillToCopy(string archive, DayFolders dayFolders, CardContents card)
+    {
+        var innerFolders = new Dictionary<string, InnerFolders>();
+        long needed = 0;
+        foreach (var shot in card.Shots)
+        {
+            var dayFolder = Path.Combine(archive, dayFolders.NameFor(shot.Day));
+            foreach (var file in shot.Files)
+            {
+                var name = file.ArchiveName("");
+                var existing = new FileInfo(Path.Combine(dayFolder, name));
+                if (existing.Exists && existing.Length == file.File.Length)
+                    continue;
+
+                if (!innerFolders.TryGetValue(dayFolder, out var inside))
+                    innerFolders[dayFolder] = inside = new InnerFolders(dayFolder);
+                if (!inside.Find(name, file.File.Length).Any())
+                    needed += file.File.Length;
+            }
+        }
+
+        return needed;
+    }
+
     private static string? CheckSpace(string archive, DayFolders dayFolders, CardContents card)
     {
         long free;
@@ -304,18 +332,7 @@ internal static class Program
             return null; // Some network locations cannot say; the copy itself reports a full disk.
         }
 
-        long needed = 0;
-        foreach (var shot in card.Shots)
-        {
-            var dayFolder = Path.Combine(archive, dayFolders.NameFor(shot.Day));
-            foreach (var file in shot.Files)
-            {
-                var existing = new FileInfo(Path.Combine(dayFolder, file.ArchiveName("")));
-                if (!existing.Exists || existing.Length != file.File.Length)
-                    needed += file.File.Length;
-            }
-        }
-
+        var needed = BytesStillToCopy(archive, dayFolders, card);
         return needed <= free
             ? null
             : $"The archive drive is too full: {Report.Size(needed)} still has to be copied and only " +

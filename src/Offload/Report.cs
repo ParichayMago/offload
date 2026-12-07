@@ -27,6 +27,7 @@ internal static class Report
         IReadOnlyList<string> redated, EarlyStop? stopped)
     {
         WriteDays(output, results);
+        WriteFoundInside(output, results);
         WriteRenamed(output, results);
         WriteRedated(output, redated);
         if (stopped is null)
@@ -133,6 +134,27 @@ internal static class Report
             output.WriteLine(
                 $"  {day.First().Folder.PadRight(longestName)}   {Files(day.Count()).PadLeft(widest)}   {string.Join(", ", parts)}");
         }
+    }
+
+    /// <summary>
+    /// Says where the files are that were not copied because a folder inside the day's folder already
+    /// holds them, so that nobody throws such a folder away thinking the pictures are beside it.
+    /// </summary>
+    private static void WriteFoundInside(TextWriter output, IReadOnlyList<FileResult> results)
+    {
+        var folders = results
+            .Where(r => r.Inside is not null)
+            .GroupBy(r => Path.Combine(r.Folder, r.Inside!))
+            .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (folders.Count == 0)
+            return;
+
+        output.WriteLine();
+        output.WriteLine(
+            "Already in the archive in a folder inside the day's folder, so not copied again " +
+            $"({Files(folders.Sum(g => g.Count()))}):");
+        WriteList(output, folders.Select(g => $"{g.Key}: {Files(g.Count())}").ToList());
     }
 
     /// <summary>

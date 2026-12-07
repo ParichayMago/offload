@@ -497,6 +497,121 @@ public sealed class OffloadTests : IDisposable
     }
 
     [Fact]
+    public void A_cards_folder_dragged_into_the_day_folder_by_hand_is_recognised_and_nothing_is_copied_again()
+    {
+        const string Wedding = "2026-06-13 Hartley wedding";
+        var raw = _box.OnCard("DCIM/100CANON/IMG_0001.CR3", Saturday);
+        var jpeg = _box.OnCard("DCIM/100CANON/IMG_0001.JPG", Saturday);
+        var second = _box.OnCard("DCIM/100CANON/IMG_0002.JPG", Saturday);
+        Sandbox.Put(_box.InArchive(Wedding, "100CANON", "IMG_0001.CR3"), Saturday, raw);
+        Sandbox.Put(_box.InArchive(Wedding, "100CANON", "IMG_0001.JPG"), Saturday, jpeg);
+        Sandbox.Put(_box.InArchive(Wedding, "100CANON", "IMG_0002.JPG"), Saturday, second);
+
+        var (exitCode, output) = _box.Offload("--day-starts", "00:00");
+
+        Assert.Equal(0, exitCode);
+        Assert.EndsWith(
+            string.Join(Environment.NewLine,
+                $"  {Wedding}   3 files   3 already in the archive",
+                "",
+                "Already in the archive in a folder inside the day's folder, so not copied again (3 files):",
+                $"  {Path.Combine(Wedding, "100CANON")}: 3 files",
+                "",
+                "SAFE TO FORMAT. All 3 files are in the archive, read back from there and matched against the card.",
+                ""),
+            output);
+        Assert.Equal(
+            new[] { $"{Wedding}/100CANON/IMG_0001.CR3", $"{Wedding}/100CANON/IMG_0001.JPG", $"{Wedding}/100CANON/IMG_0002.JPG" },
+            _box.ArchiveListing());
+        Assert.Equal(
+            new[]
+            {
+                $"{Sha256(raw)}  100CANON/IMG_0001.CR3",
+                $"{Sha256(jpeg)}  100CANON/IMG_0001.JPG",
+                $"{Sha256(second)}  100CANON/IMG_0002.JPG",
+            },
+            File.ReadAllLines(_box.InArchive(Wedding, ChecksumList.FileName)));
+    }
+
+    [Fact]
+    public void Pictures_sorted_into_folders_after_they_were_copied_are_neither_missing_nor_copied_again()
+    {
+        _box.OnCard("DCIM/IMG_0001.JPG", Saturday);
+        _box.OnCard("DCIM/IMG_0002.JPG", Saturday);
+        _box.OnCard("DCIM/IMG_0003.JPG", Saturday);
+        _box.Offload();
+        Directory.CreateDirectory(_box.InArchive("2026-06-13", "selects", "album"));
+        File.Move(_box.InArchive("2026-06-13", "IMG_0001.JPG"), _box.InArchive("2026-06-13", "selects", "IMG_0001.JPG"));
+        File.Move(_box.InArchive("2026-06-13", "IMG_0002.JPG"), _box.InArchive("2026-06-13", "selects", "album", "IMG_0002.JPG"));
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("3 files   3 already in the archive", output);
+        Assert.Contains(
+            "so not copied again (2 files):" + Environment.NewLine +
+            $"  {Path.Combine("2026-06-13", "selects")}: 1 file" + Environment.NewLine +
+            $"  {Path.Combine("2026-06-13", "selects", "album")}: 1 file" + Environment.NewLine,
+            output);
+        Assert.DoesNotContain("CHECK YOUR ARCHIVE", output);
+        Assert.Contains("SAFE TO FORMAT. All 3 files are in the archive", output);
+        Assert.Equal(
+            new[] { "2026-06-13/IMG_0003.JPG", "2026-06-13/selects/IMG_0001.JPG", "2026-06-13/selects/album/IMG_0002.JPG" },
+            _box.ArchiveListing());
+    }
+
+    [Theory]
+    [InlineData(5000)]
+    [InlineData(4000)]
+    public void A_different_picture_with_the_same_name_in_a_folder_inside_does_not_stand_in_for_the_cards(int sizeInside)
+    {
+        var onCard = _box.OnCard("DCIM/IMG_0001.JPG", Saturday);
+        var inside = new byte[sizeInside];
+        new Random(99).NextBytes(inside);
+        Sandbox.Put(_box.InArchive("2026-06-13", "second camera", "IMG_0001.JPG"), Saturday, inside);
+
+        var (exitCode, output) = _box.Offload("--day-starts", "00:00");
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("1 file   1 copied", output);
+        Assert.DoesNotContain("not copied again", output);
+        Assert.Equal(onCard, File.ReadAllBytes(_box.InArchive("2026-06-13", "IMG_0001.JPG")));
+        Assert.Equal(inside, File.ReadAllBytes(_box.InArchive("2026-06-13", "second camera", "IMG_0001.JPG")));
+    }
+
+    [Fact]
+    public void A_picture_in_a_folder_inside_is_found_even_when_another_picture_has_its_name_in_the_day_folder()
+    {
+        var onCard = _box.OnCard("DCIM/100CANON/IMG_0001.JPG", Saturday);
+        _box.OnCard("DCIM/100CANON/IMG_0002.JPG", Saturday);
+        Sandbox.Put(_box.InArchive("2026-06-13", "IMG_0001.JPG"), Saturday, new byte[] { 1, 2, 3 });
+        Sandbox.Put(_box.InArchive("2026-06-13", "100CANON", "IMG_0001.JPG"), Saturday, onCard);
+
+        var (exitCode, output) = _box.Offload("--day-starts", "00:00");
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("2 files   1 copied, 1 already in the archive", output);
+        Assert.Contains($"  {Path.Combine("2026-06-13", "100CANON")}: 1 file", output);
+        Assert.DoesNotContain("different name", output);
+        Assert.Equal(
+            new[] { "2026-06-13/100CANON/IMG_0001.JPG", "2026-06-13/IMG_0001.JPG", "2026-06-13/IMG_0002.JPG" },
+            _box.ArchiveListing());
+    }
+
+    [Fact]
+    public void Pictures_in_a_folder_inside_the_day_folder_need_no_room_on_the_archive_drive()
+    {
+        var first = _box.OnCard("DCIM/100CANON/IMG_0001.JPG", Saturday, size: 7000);
+        _box.OnCard("DCIM/100CANON/IMG_0002.JPG", Saturday, size: 3000);
+        Sandbox.Put(_box.InArchive("2026-06-13 Hartley wedding", "100CANON", "IMG_0001.JPG"), Saturday, first);
+        var card = CardScanner.Scan(_box.Card, TimeSpan.Zero);
+
+        var needed = Program.BytesStillToCopy(_box.Archive, DayFolders.Read(_box.Archive), card);
+
+        Assert.Equal(3000, needed);
+    }
+
+    [Fact]
     public void Two_folders_starting_with_the_same_date_stop_the_run_before_anything_is_copied()
     {
         _box.OnCard("DCIM/IMG_0001.JPG", Saturday);

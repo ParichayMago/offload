@@ -19,6 +19,12 @@ internal enum Outcome
 internal sealed record FileResult(ShotFile Source, DateOnly Day, string Folder, Outcome Outcome, string? ArchivePath, string? Problem)
 {
     public CardFile File => Source.File;
+
+    /// <summary>
+    /// For a file that was already in the archive in a folder inside the day's folder: that folder,
+    /// relative to the day's folder. Null for a file in the day's folder itself.
+    /// </summary>
+    public string? Inside { get; init; }
 }
 
 internal enum Suspicion
@@ -73,6 +79,7 @@ internal sealed class Archiver
     private readonly Dictionary<string, ArchiveWarning> _warnings = new();
     private readonly List<string> _redated = new();
     private readonly HashSet<string> _atTopOfArchive = new();
+    private readonly Dictionary<string, InnerFolders> _innerFolders = new();
     private long _bytesDone;
 
     /// <summary>Lets tests damage a copy between writing and reading back.</summary>
@@ -170,7 +177,7 @@ internal sealed class Archiver
         // Two cameras, or one camera whose counter has rolled over, can produce different pictures with the
         // same name on the same day. Nothing in the archive is ever overwritten: the whole shot moves on to
         // IMG_0001-2.*, IMG_0001-3.* and so on until every one of its files is either new or already there.
-        var alreadyThere = new HashSet<ShotFile>();
+        var alreadyThere = new Dictionary<ShotFile, string>();
         var suspects = new List<Suspect>();
         string counter;
         for (var attempt = 1; ; attempt++)
@@ -183,9 +190,10 @@ internal sealed class Archiver
             {
                 try
                 {
-                    var name = Examine(file, Path.Combine(dayFolder, file.ArchiveName(counter)), checksums, cardHashes, suspects, cancel);
+                    var (name, heldAt) = Examine(
+                        file, Path.Combine(dayFolder, file.ArchiveName(counter)), checksums, cardHashes, suspects, cancel);
                     if (name == Name.HoldsThisFile)
-                        alreadyThere.Add(file);
+                        alreadyThere[file] = heldAt;
                     nameTaken = name == Name.Taken;
                 }
                 catch (Exception e) when (IsFileTrouble(e))
@@ -203,14 +211,18 @@ internal sealed class Archiver
 
         foreach (var file in pending)
         {
-            var target = Path.Combine(dayFolder, file.ArchiveName(counter));
-            if (alreadyThere.Contains(file))
+            if (alreadyThere.TryGetValue(file, out var heldAt))
             {
-                results.Add(new FileResult(file, shot.Day, folderName, Outcome.AlreadyArchived, target, null));
+                var inside = Path.GetRelativePath(dayFolder, Path.GetDirectoryName(heldAt)!);
+                results.Add(new FileResult(file, shot.Day, folderName, Outcome.AlreadyArchived, heldAt, null)
+                {
+                    Inside = inside == "." ? null : inside,
+                });
                 Finished(file);
                 continue;
             }
 
+            var target = Path.Combine(dayFolder, file.ArchiveName(counter));
             try
             {
                 cardHashes.TryGetValue(file, out var earlierHash);
@@ -237,7 +249,8 @@ internal sealed class Archiver
                 ? null
                 : results.FirstOrDefault(r => r.File == suspect.File.File)?.ArchivePath;
             Warn(new ArchiveWarning(
-                Path.GetRelativePath(_archiveRoot, suspect.ArchivePath), suspect.Suspicion, Path.GetFileName(cardCopy), suspect.Reason));
+                Path.GetRelativePath(_archiveRoot, suspect.ArchivePath), suspect.Suspicion,
+                cardCopy is null ? null : Path.GetRelativePath(dayFolder, cardCopy), suspect.Reason));
         }
 
         return results;
@@ -264,22 +277,33 @@ internal sealed class Archiver
     private sealed record Suspect(ShotFile File, string ArchivePath, Suspicion Suspicion, string? Reason = null);
 
     /// <summary>
-    /// Looks at what the archive has under the name a card file would get. A file there that is neither
-    /// the card's file nor a sound different picture is added to <paramref name="suspects"/>.
+    /// Looks at what the archive has under the name a card file would get: in the day folder itself and,
+    /// when the card's file is not there, in the folders inside it. A file in the day folder that is
+    /// neither the card's file nor a sound different picture is added to <paramref name="suspects"/>.
     /// </summary>
-    private Name Examine(
+    /// <returns>What goes for the name and, when the archive already holds the card's file, where.</returns>
+    private (Name Name, string HeldAt) Examine(
         ShotFile file, string target, ChecksumList checksums, Dictionary<ShotFile, byte[]> cardHashes,
         List<Suspect> suspects, CancellationToken cancel)
     {
+        (Name, string) TakenUnlessInside() =>
+            FindInside(file, target, checksums, cardHashes, cancel) is { } inside
+                ? (Name.HoldsThisFile, inside)
+                : (Name.Taken, target);
+
         if (Directory.Exists(target))
-            return Name.Taken;
+            return TakenUnlessInside();
 
         var name = Path.GetFileName(target);
         var recorded = checksums.Find(name);
         if (!File.Exists(target))
         {
+            // A picture put into, or moved into, a folder inside its day folder is neither new nor missing.
+            if (FindInside(file, target, checksums, cardHashes, cancel) is { } inside)
+                return (Name.HoldsThisFile, inside);
+
             if (recorded is null)
-                return Name.Free;
+                return (Name.Free, target);
 
             // The checksum list says a file was archived under this name, and it is gone. If it was the
             // card's file it goes back here. If not, the name stays kept for the missing picture, so that
@@ -287,21 +311,21 @@ internal sealed class Archiver
             if (Same(recorded, CardHash(file, cardHashes, cancel)))
             {
                 suspects.Add(new Suspect(file, target, Suspicion.MissingCopyOfCardFile));
-                return Name.Free;
+                return (Name.Free, target);
             }
 
             // A file that was renamed within its folder, as when tidying up after a bad copy, is not missing.
             var folder = Path.GetDirectoryName(target)!;
             if (checksums.NamesOf(recorded).Any(other => other != name && File.Exists(Path.Combine(folder, other))))
-                return Name.Free;
+                return (Name.Free, target);
 
             suspects.Add(new Suspect(file, target, Suspicion.MissingAndNotOnThisCard));
-            return Name.Taken;
+            return (Name.Taken, target);
         }
 
         // With no checksum on record, a different size is all there is to go on: a different picture.
         if (recorded is null && new FileInfo(target).Length != file.File.Length)
-            return Name.Taken;
+            return TakenUnlessInside();
 
         var onCard = CardHash(file, cardHashes, cancel);
         byte[] inArchive;
@@ -312,7 +336,7 @@ internal sealed class Archiver
         catch (Exception e) when (IsFileTrouble(e))
         {
             suspects.Add(new Suspect(file, target, Suspicion.CannotBeRead, e.Message));
-            return Name.Taken;
+            return TakenUnlessInside();
         }
 
         if (Same(inArchive, onCard))
@@ -320,7 +344,7 @@ internal sealed class Archiver
             // Files archived before checksums were kept, or put there by hand, are taken on once proven.
             checksums.Record(name, onCard);
             ReplaceImpossibleDate(file, target);
-            return Name.HoldsThisFile;
+            return (Name.HoldsThisFile, target);
         }
 
         if (recorded is null)
@@ -329,7 +353,40 @@ internal sealed class Archiver
             suspects.Add(new Suspect(
                 file, target, Same(recorded, onCard) ? Suspicion.ChangedCopyOfCardFile : Suspicion.ChangedAndNotOnThisCard));
 
-        return Name.Taken;
+        return TakenUnlessInside();
+    }
+
+    /// <summary>
+    /// Looks for the card's file in the folders inside the day folder: a file there with the name it
+    /// would get, proven like any other by reading both in full.
+    /// </summary>
+    /// <returns>Where the card's file is, or null when it is not in any of those folders.</returns>
+    private string? FindInside(
+        ShotFile file, string target, ChecksumList checksums, Dictionary<ShotFile, byte[]> cardHashes, CancellationToken cancel)
+    {
+        var dayFolder = Path.GetDirectoryName(target)!;
+        if (!_innerFolders.TryGetValue(dayFolder, out var innerFolders))
+            _innerFolders[dayFolder] = innerFolders = new InnerFolders(dayFolder);
+
+        foreach (var path in innerFolders.Find(Path.GetFileName(target), file.File.Length))
+        {
+            var onCard = CardHash(file, cardHashes, cancel);
+            try
+            {
+                if (!Same(HashArchived(path, cancel), onCard))
+                    continue;
+            }
+            catch (Exception e) when (IsFileTrouble(e))
+            {
+                continue;
+            }
+
+            // The checksum list keeps these with their folder, as sha256sum does.
+            checksums.Record(Path.GetRelativePath(dayFolder, path).Replace(Path.DirectorySeparatorChar, '/'), onCard);
+            return path;
+        }
+
+        return null;
     }
 
     /// <summary>
