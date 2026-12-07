@@ -83,11 +83,24 @@ internal sealed class Sandbox : IDisposable
             Directory.CreateDirectory(Card);
     }
 
-    public void PutCardBack()
+    public void PutCardBack() => PutBack(Card);
+
+    /// <summary>Takes the archive drive away while it is in use.</summary>
+    /// <param name="leavingItsFolder">Some systems keep the folder a drive appears under, empty, when the drive goes.</param>
+    public void DropArchive(bool leavingItsFolder = false)
     {
-        if (Directory.Exists(Card))
-            Directory.Delete(Card);
-        Directory.Move(Card + "-pulled", Card);
+        Directory.Move(Archive, Archive + "-pulled");
+        if (leavingItsFolder)
+            Directory.CreateDirectory(Archive);
+    }
+
+    public void BringArchiveBack() => PutBack(Archive);
+
+    private static void PutBack(string folder)
+    {
+        if (Directory.Exists(folder))
+            Directory.Delete(folder);
+        Directory.Move(folder + "-pulled", folder);
     }
 
     public (int ExitCode, string Output) Offload(params string[] extraArgs)

@@ -47,11 +47,23 @@ internal enum Suspicion
 /// <param name="Reason">For a file that cannot be read, what the system said.</param>
 internal sealed record ArchiveWarning(string ArchivePath, Suspicion Suspicion, string? CardCopyName, string? Reason);
 
+internal enum Gone
+{
+    Card,
+    Archive,
+}
+
+/// <summary>A run that ended before the last file because the card or the archive went away.</summary>
+/// <param name="Folder">The folder of the card or the archive that went.</param>
+/// <param name="At">The file the copy had reached.</param>
+internal sealed record EarlyStop(Gone Gone, string Folder, CardFile At);
+
 /// <summary>Copies shots into day folders and proves each copy against the card.</summary>
 internal sealed class Archiver
 {
     private const int BufferSize = 1 << 20;
     private const string PartialSuffix = ".partial";
+    private const string ArchiveGone = "the archive folder is no longer there";
 
     private readonly string _archiveRoot;
     private readonly DayFolders _dayFolders;
@@ -60,6 +72,7 @@ internal sealed class Archiver
     private readonly Dictionary<string, ChecksumList> _checksums = new();
     private readonly Dictionary<string, ArchiveWarning> _warnings = new();
     private readonly List<string> _redated = new();
+    private readonly HashSet<string> _atTopOfArchive = new();
     private long _bytesDone;
 
     /// <summary>Lets tests damage a copy between writing and reading back.</summary>
@@ -72,6 +85,16 @@ internal sealed class Archiver
         _archiveRoot = Path.GetFullPath(archiveRoot);
         _dayFolders = dayFolders ?? DayFolders.Read(_archiveRoot);
         _progress = progress;
+
+        try
+        {
+            foreach (var entry in Directory.EnumerateFileSystemEntries(_archiveRoot))
+                _atTopOfArchive.Add(Path.GetFileName(entry));
+        }
+        catch (Exception e) when (IsFileTrouble(e))
+        {
+            // An archive that cannot even be listed is found gone, or fails, at the first file.
+        }
     }
 
     /// <summary>Files found in the archive during the run that are not what was once copied there.</summary>
@@ -81,12 +104,12 @@ internal sealed class Archiver
     /// <summary>Archive files, relative to the archive folder, whose impossible date was replaced by the card's.</summary>
     public IReadOnlyList<string> Redated => _redated;
 
-    /// <summary>The file the copy had reached when the card went away, if it did.</summary>
-    public CardFile? CardLostAt { get; private set; }
+    /// <summary>Set when the card or the archive went away and the run stopped there.</summary>
+    public EarlyStop? Stopped { get; private set; }
 
     /// <summary>
-    /// Archives every shot on the card, in order. When a file fails and the card turns out to be gone,
-    /// the run stops there, because every file after it would fail the same way.
+    /// Archives every shot on the card, in order. When a file fails and the card or the archive turns out
+    /// to be gone, the run stops there, because every file after it would fail the same way.
     /// </summary>
     public IReadOnlyList<FileResult> Archive(CardContents card, CancellationToken cancel = default)
     {
@@ -95,10 +118,10 @@ internal sealed class Archiver
         {
             var ofShot = Archive(shot, cancel);
             var failed = ofShot.FirstOrDefault(r => r.Outcome == Outcome.Failed);
-            if (failed is not null && card.IsGone())
+            if (failed is not null && WhatIsGone(card) is { } gone)
             {
-                // What failed in this shot failed for want of the card, so it counts as not reached.
-                CardLostAt = failed.File;
+                // What failed in this shot failed for want of the card or the archive, so it counts as not reached.
+                Stopped = new EarlyStop(gone, gone == Gone.Archive ? _archiveRoot : card.Root, failed.File);
                 results.AddRange(ofShot.Where(r => r.Outcome != Outcome.Failed));
                 break;
             }
@@ -122,6 +145,13 @@ internal sealed class Archiver
             pending.Remove(file);
             results.Add(new FileResult(file, shot.Day, folderName, Outcome.Failed, null, problem));
             Finished(file);
+        }
+
+        if (ArchiveIsGone())
+        {
+            foreach (var file in pending.ToList())
+                Fail(file, ArchiveGone);
+            return results;
         }
 
         ChecksumList checksums;
@@ -197,6 +227,10 @@ internal sealed class Archiver
             Finished(file);
         }
 
+        // With the archive gone, all that looked wrong with this shot's files in it is that they were not there.
+        if (results.Any(r => r.Outcome == Outcome.Failed) && ArchiveIsGone())
+            return results;
+
         foreach (var suspect in suspects)
         {
             var cardCopy = suspect.Suspicion is Suspicion.ChangedAndNotOnThisCard or Suspicion.MissingAndNotOnThisCard
@@ -208,6 +242,17 @@ internal sealed class Archiver
 
         return results;
     }
+
+    /// <summary>
+    /// True when the archive has gone away: its folder is missing, or, where an unplugged drive leaves an
+    /// empty folder behind, nothing that was at its top is there any more.
+    /// </summary>
+    private bool ArchiveIsGone() =>
+        !Directory.Exists(_archiveRoot)
+        || (_atTopOfArchive.Count > 0 && !_atTopOfArchive.Any(name => Path.Exists(Path.Combine(_archiveRoot, name))));
+
+    private Gone? WhatIsGone(CardContents card) =>
+        ArchiveIsGone() ? Gone.Archive : card.IsGone() ? Gone.Card : null;
 
     private enum Name
     {
@@ -335,7 +380,14 @@ internal sealed class Archiver
     private string? CopyAndProve(
         ShotFile file, string target, ChecksumList checksums, byte[]? earlierCardHash, CancellationToken cancel)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        // Creating the day folder would also create a missing archive folder, and the pictures would
+        // quietly go onto whatever disk is left where the archive drive was.
+        if (ArchiveIsGone())
+            return ArchiveGone;
+
+        var dayFolder = Path.GetDirectoryName(target)!;
+        Directory.CreateDirectory(dayFolder);
+        _atTopOfArchive.Add(Path.GetFileName(dayFolder));
 
         // The file only gets its real name once it is proven, so a file with a real name in the archive is
         // always a complete one, even after a power cut or a pulled cable.

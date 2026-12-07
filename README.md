@@ -41,7 +41,7 @@ same goes after an interruption (Ctrl+C, a pulled cable): run the same command a
 
 The card is only ever read. No picture in the archive is ever overwritten or deleted.
 
-## When the card disappears part-way
+## When the card or the archive disappears part-way
 
 A failing file does not normally stop the run: the rest of the card is still copied. A card that is
 pulled out, or whose reader comes unplugged, is different, because nothing after that point can be
@@ -63,6 +63,12 @@ Early versions could leave the last picture finished before the card went dated 
 Running that card again puts it right: a picture in the archive that matches the card's but is dated
 before 1980, earlier than any card can record, is given the card's date, and the report names it. A
 picture carrying any later date keeps it, in case you set it on purpose.
+
+The same goes for the archive. If its drive drops out during the copy, the run stops with
+`Stopped: the archive is gone`, says how many files it had got through, and waits for you to bring
+the archive back and run the command again. The archive folder is never created again under its old
+name, for the same reason a missing archive is refused at the start. The archive counts as gone
+when its folder is missing, or when nothing that was at its top is there any more.
 
 ## The start of the day belongs to the archive
 
@@ -155,7 +161,7 @@ Each proven file's checksum is added to `checksums.sha256` in its day folder.
 | Code | Meaning |
 | --- | --- |
 | 0 | Safe to format |
-| 1 | Not safe: at least one file is not proven to be in the archive, or the card disappeared part-way |
+| 1 | Not safe: at least one file is not proven to be in the archive, or the card or the archive disappeared part-way |
 | 2 | Did not start: wrong arguments, missing folder, the archive is a camera card, a start of day that differs from the archive's, archive drive too full, or no pictures found |
 | 130 | Stopped with Ctrl+C |
 

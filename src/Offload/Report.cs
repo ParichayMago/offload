@@ -20,16 +20,16 @@ internal static class Report
 
     /// <summary>Prints what happened and the verdict.</summary>
     /// <param name="redated">Archive files whose impossible date was replaced by the card's.</param>
-    /// <param name="cardLostAt">The file the copy had reached when the card went away, if it did.</param>
+    /// <param name="stopped">Set when the card or the archive went away and the run stopped there.</param>
     /// <returns>True when every file is proven to be in the archive.</returns>
     public static bool Write(
         TextWriter output, CardContents card, IReadOnlyList<FileResult> results, IReadOnlyList<ArchiveWarning> warnings,
-        IReadOnlyList<string> redated, CardFile? cardLostAt)
+        IReadOnlyList<string> redated, EarlyStop? stopped)
     {
         WriteDays(output, results);
         WriteRenamed(output, results);
         WriteRedated(output, redated);
-        if (cardLostAt is null)
+        if (stopped is null)
             WriteLeftBehind(output, card.LeftBehind);
         WriteWarnings(output, warnings);
 
@@ -41,11 +41,11 @@ internal static class Report
 
         var secured = results.Count(r => r.Outcome != Outcome.Failed);
 
-        if (cardLostAt is not null)
+        if (stopped is not null)
         {
             if (results.Count > 0 || warnings.Count > 0 || redated.Count > 0)
                 output.WriteLine();
-            WriteCardGone(output, card, cardLostAt, secured, problems);
+            WriteStopped(output, card, stopped, secured, problems);
             return false;
         }
 
@@ -70,35 +70,42 @@ internal static class Report
         return true;
     }
 
-    /// <param name="secured">How many files were proven to be in the archive before the card went.</param>
-    /// <param name="earlierProblems">What went wrong while the card was still there.</param>
-    private static void WriteCardGone(
-        TextWriter output, CardContents card, CardFile lostAt, int secured, IReadOnlyList<string> earlierProblems)
+    /// <param name="secured">How many files were proven to be in the archive before the card or the archive went.</param>
+    /// <param name="earlierProblems">What went wrong while both were still there.</param>
+    private static void WriteStopped(
+        TextWriter output, CardContents card, EarlyStop stopped, int secured, IReadOnlyList<string> earlierProblems)
     {
+        var archiveGone = stopped.Gone == Gone.Archive;
+        var reached = stopped.At.RelativePath;
         var total = card.FileCount;
         var toDo = total - secured;
 
-        output.WriteLine("Stopped: the card is gone. DO NOT FORMAT THIS CARD.");
-        output.WriteLine(
-            $"{card.Root} could no longer be read when the copy reached {lostAt.RelativePath}. " +
-            "The card or its reader has probably come unplugged.");
+        output.WriteLine($"Stopped: the {(archiveGone ? "archive" : "card")} is gone. DO NOT FORMAT THIS CARD.");
+        output.WriteLine(archiveGone
+            ? $"The archive was no longer at {stopped.Folder} when the copy reached {reached}. " +
+              "Check that its drive is still connected."
+            : $"{stopped.Folder} could no longer be read when the copy reached {reached}. " +
+              "The card or its reader has probably come unplugged.");
         output.WriteLine(secured == 0
             ? "The copy had not got through any of the card's files yet: " +
               $"{(total == 1 ? "its 1 file is" : $"all {Count(total)} are")} still to do."
             : $"The copy got through {Count(secured)} of the card's {Files(total)}: " +
-              $"{(secured == 1 ? "it is" : "they are")} in the archive and verified. " +
+              (archiveGone
+                  ? $"{(secured == 1 ? "it was" : "they were")} in the archive and verified before it went. "
+                  : $"{(secured == 1 ? "it is" : "they are")} in the archive and verified. ") +
               $"The other {Count(toDo)} {(toDo == 1 ? "is" : "are")} still to do.");
 
         if (earlierProblems.Count > 0)
         {
             output.WriteLine(
-                $"Before the card went, {(earlierProblems.Count == 1 ? "1 item" : $"{Count(earlierProblems.Count)} items")} " +
-                "could not be copied:");
+                $"Before the {(archiveGone ? "archive" : "card")} went, " +
+                $"{(earlierProblems.Count == 1 ? "1 item" : $"{Count(earlierProblems.Count)} items")} could not be copied:");
             WriteList(output, earlierProblems);
         }
 
         output.WriteLine(
-            "Put the card back in and run the same command again to carry on; files already in the archive are not copied twice.");
+            $"{(archiveGone ? "Bring the archive back" : "Put the card back in")} and run the same command again to carry on; " +
+            "files already in the archive are not copied twice.");
     }
 
     private static void WriteDays(TextWriter output, IReadOnlyList<FileResult> results)

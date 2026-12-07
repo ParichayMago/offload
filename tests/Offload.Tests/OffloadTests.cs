@@ -711,7 +711,7 @@ public sealed class OffloadTests : IDisposable
 
         var results = archiver.Archive(card);
         var output = new StringWriter();
-        var safe = Report.Write(output, card, results, archiver.Warnings, archiver.Redated, archiver.CardLostAt);
+        var safe = Report.Write(output, card, results, archiver.Warnings, archiver.Redated, archiver.Stopped);
 
         Assert.False(safe);
         Assert.Equal(new[] { Outcome.Copied, Outcome.Failed }, results.Select(r => r.Outcome));
@@ -798,7 +798,7 @@ public sealed class OffloadTests : IDisposable
 
         var results = archiver.Archive(card);
         var output = new StringWriter();
-        var safe = Report.Write(output, card, results, archiver.Warnings, archiver.Redated, archiver.CardLostAt);
+        var safe = Report.Write(output, card, results, archiver.Warnings, archiver.Redated, archiver.Stopped);
 
         Assert.False(safe);
         Assert.Equal(
@@ -833,7 +833,7 @@ public sealed class OffloadTests : IDisposable
 
         var results = archiver.Archive(card);
         var output = new StringWriter();
-        var safe = Report.Write(output, card, results, archiver.Warnings, archiver.Redated, archiver.CardLostAt);
+        var safe = Report.Write(output, card, results, archiver.Warnings, archiver.Redated, archiver.Stopped);
 
         Assert.False(safe);
         Assert.Empty(results);
@@ -866,7 +866,7 @@ public sealed class OffloadTests : IDisposable
 
         var results = archiver.Archive(card);
         var output = new StringWriter();
-        var safe = Report.Write(output, card, results, archiver.Warnings, archiver.Redated, archiver.CardLostAt);
+        var safe = Report.Write(output, card, results, archiver.Warnings, archiver.Redated, archiver.Stopped);
 
         Assert.False(safe);
         Assert.Equal(new[] { Outcome.Failed, Outcome.Copied, Outcome.Copied }, results.Select(r => r.Outcome));
@@ -882,6 +882,104 @@ public sealed class OffloadTests : IDisposable
             output.ToString());
         Assert.DoesNotContain("IMG_0004", output.ToString());
         Assert.Equal(new[] { "2026-06-13/IMG_0002.CR3", "2026-06-13/IMG_0003.CR3" }, _box.ArchiveListing());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void An_archive_that_goes_away_part_way_stops_the_copy_and_is_not_made_again(bool leavingItsFolder)
+    {
+        for (var n = 1; n <= 6; n++)
+            _box.OnCard($"DCIM/IMG_000{n}.CR3", Saturday);
+        var card = CardScanner.Scan(_box.Card, TimeSpan.Zero);
+        var archiver = new Archiver(_box.Archive)
+        {
+            BeforeReadBack = partial =>
+            {
+                if (partial.Contains("IMG_0002"))
+                    _box.DropArchive(leavingItsFolder);
+            },
+        };
+
+        var results = archiver.Archive(card);
+        var output = new StringWriter();
+        var safe = Report.Write(output, card, results, archiver.Warnings, archiver.Redated, archiver.Stopped);
+
+        Assert.False(safe);
+        Assert.Equal(
+            string.Join(Environment.NewLine,
+                "  2026-06-13   1 file   1 copied",
+                "",
+                "Stopped: the archive is gone. DO NOT FORMAT THIS CARD.",
+                $"The archive was no longer at {_box.Archive} when the copy reached {Path.Combine("DCIM", "IMG_0002.CR3")}. " +
+                "Check that its drive is still connected.",
+                "The copy got through 1 of the card's 6 files: it was in the archive and verified before it went. " +
+                "The other 5 are still to do.",
+                "Bring the archive back and run the same command again to carry on; files already in the archive are not copied twice.",
+                ""),
+            output.ToString());
+        if (leavingItsFolder)
+            Assert.Empty(Directory.GetFileSystemEntries(_box.Archive));
+        else
+            Assert.False(Directory.Exists(_box.Archive));
+
+        _box.BringArchiveBack();
+        var (exitCode, secondOutput) = _box.Offload("--day-starts", "00:00");
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("6 files   5 copied, 1 already in the archive", secondOutput);
+        Assert.Contains("SAFE TO FORMAT. All 6 files are in the archive", secondOutput);
+        Assert.Equal(6, _box.ArchiveListing().Length);
+    }
+
+    [Fact]
+    public void An_archive_that_goes_away_before_the_first_file_is_not_made_again_either()
+    {
+        _box.OnCard("DCIM/IMG_0001.CR3", Saturday);
+        _box.OnCard("DCIM/IMG_0002.CR3", Saturday);
+        var card = CardScanner.Scan(_box.Card, TimeSpan.Zero);
+        var archiver = new Archiver(_box.Archive);
+        _box.DropArchive();
+
+        var results = archiver.Archive(card);
+        var output = new StringWriter();
+        var safe = Report.Write(output, card, results, archiver.Warnings, archiver.Redated, archiver.Stopped);
+
+        Assert.False(safe);
+        Assert.Empty(results);
+        Assert.StartsWith("Stopped: the archive is gone. DO NOT FORMAT THIS CARD.", output.ToString());
+        Assert.Contains("The copy had not got through any of the card's files yet: all 2 are still to do.", output.ToString());
+        Assert.False(Directory.Exists(_box.Archive));
+    }
+
+    [Fact]
+    public void An_archive_that_goes_away_while_it_is_being_checked_is_not_reported_as_missing_pictures()
+    {
+        _box.OnCard("DCIM/IMG_0001.CR3", Saturday);
+        _box.OnCard("DCIM/IMG_0002.CR3", Saturday);
+        _box.OnCard("DCIM/IMG_0003.CR3", Saturday);
+        _box.Offload();
+        var card = CardScanner.Scan(_box.Card, TimeSpan.Zero);
+        var dropped = false;
+        var archiver = new Archiver(_box.Archive, progress: (_, bytesDone) =>
+        {
+            // The first picture has been compared by now; the second is about to be.
+            if (dropped || bytesDone == 0)
+                return;
+            dropped = true;
+            _box.DropArchive();
+        });
+
+        var results = archiver.Archive(card);
+        var output = new StringWriter();
+        var safe = Report.Write(output, card, results, archiver.Warnings, archiver.Redated, archiver.Stopped);
+
+        Assert.False(safe);
+        Assert.Equal(new[] { Outcome.AlreadyArchived }, results.Select(r => r.Outcome));
+        Assert.Contains("Stopped: the archive is gone. DO NOT FORMAT THIS CARD.", output.ToString());
+        Assert.Contains("The copy got through 1 of the card's 3 files: it was in the archive and verified before it went.", output.ToString());
+        Assert.DoesNotContain("CHECK YOUR ARCHIVE", output.ToString());
+        Assert.False(Directory.Exists(_box.Archive));
     }
 
     [SkippableOnWindowsFact]
@@ -903,7 +1001,7 @@ public sealed class OffloadTests : IDisposable
         var results = archiver.Archive(card);
 
         Assert.Equal(new[] { Outcome.Copied }, results.Select(r => r.Outcome));
-        Assert.Equal(Path.Combine("DCIM", "IMG_0002.JPG"), archiver.CardLostAt?.RelativePath);
+        Assert.Equal(Gone.Card, archiver.Stopped?.Gone);
         Assert.Equal(Saturday, File.GetLastWriteTime(_box.InArchive("2026-06-13", "IMG_0001.JPG")));
     }
 
