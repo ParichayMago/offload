@@ -124,7 +124,7 @@ internal static class Program
             output.WriteLine(card.FileCount == 0
                 ? "Found nothing that can be archived."
                 : $"Found {Report.Files(card.FileCount)} to archive ({Report.Size(card.ByteCount)}) " +
-                  $"from {(days == 1 ? "1 shooting day" : $"{days} shooting days")}.");
+                  $"from {(days == 1 ? "1 shooting day" : $"{days} shooting days")}{TakenWith(card.Cameras)}.");
             if (card.CameraIndexFiles.Count > 0)
                 output.WriteLine(
                     $"Not copying {(card.CameraIndexFiles.Count == 1 ? "1 index file" : $"{Report.Count(card.CameraIndexFiles.Count)} index files")} " +
@@ -316,6 +316,17 @@ internal static class Program
             ? "it is inside a DCIM folder"
             : null;
     }
+
+    /// <summary>
+    /// Names the cameras the card's pictures say they were taken with, so that cards with the same
+    /// name, as every Canon's EOS_DIGITAL, can be told apart. Empty when no picture names its camera.
+    /// </summary>
+    private static string TakenWith(IReadOnlyList<string> cameras) => cameras.Count switch
+    {
+        0 => "",
+        1 => $", taken with {cameras[0]}",
+        _ => $", taken with {string.Join(", ", cameras.Take(cameras.Count - 1))} and {cameras[^1]}",
+    };
 
     /// <summary>The clock correction of this run, as it goes into a command suggested to the user.</summary>
     private static string ClockOption(Options options) =>

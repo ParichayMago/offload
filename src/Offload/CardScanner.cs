@@ -43,6 +43,15 @@ internal sealed record CardContents(
     public int FileCount => Shots.Sum(s => s.Files.Count);
     public long ByteCount => Shots.Sum(s => s.Files.Sum(f => f.File.Length));
 
+    /// <summary>The camera models that the card's pictures name, the one with the most shots first.</summary>
+    public IReadOnlyList<string> Cameras => Shots
+        .Select(s => s.Capture?.Camera)
+        .OfType<string>()
+        .GroupBy(camera => camera)
+        .OrderByDescending(shots => shots.Count())
+        .Select(shots => shots.Key)
+        .ToList();
+
     /// <summary>
     /// True when the card has been pulled out: nothing at its top that pictures were found in is there
     /// any more, whether the card's folder went with it or was left behind empty.

@@ -8,7 +8,7 @@ $ offload /media/dee/EOS_DIGITAL ~/Photos
 Card     /media/dee/EOS_DIGITAL
 Archive  /home/dee/Photos
 
-Found 1,412 files to archive (118.4 GB) from 2 shooting days.
+Found 1,412 files to archive (118.4 GB) from 2 shooting days, taken with Canon EOS R6.
 
   2026-06-13   1,203 files   1,203 copied
   2026-06-14     209 files   209 copied
@@ -18,6 +18,10 @@ SAFE TO FORMAT. All 1,412 files are in the archive, read back from there and mat
 
 If anything went wrong the last lines read `DO NOT FORMAT THIS CARD`, followed by each file that is
 not safely in the archive and why.
+
+The `Found` line names the camera model recorded in the card's pictures, since two Canon cards are
+both called `EOS_DIGITAL`. A card with pictures from several cameras names each, the one with the
+most pictures first, and a card whose files do not name a camera gets no such ending.
 
 ## Using it
 

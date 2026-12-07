@@ -42,6 +42,34 @@ public sealed class OffloadTests : IDisposable
     }
 
     [Fact]
+    public void The_camera_the_pictures_name_is_given_with_what_was_found()
+    {
+        _box.OnCard("DCIM/100EOS5D/IMG_0001.CR2", Saturday, Sandbox.RawTakenAt(Saturday, FiveD));
+        _box.OnCard("DCIM/100EOS5D/IMG_0001.JPG", Saturday, Sandbox.JpegTakenAt(Saturday, FiveD));
+        _box.OnCard("DCIM/100EOS5D/IMG_0002.JPG", Saturday, Sandbox.JpegTakenAt(Saturday.AddSeconds(5), FiveD));
+        _box.OnCard("DCIM/100EOS5D/MVI_0003.MP4", Saturday);
+
+        var (_, output) = _box.Offload();
+
+        Assert.Contains(
+            "Found 4 files to archive (5 KB) from 1 shooting day, taken with Canon EOS 5D Mark IV." + Environment.NewLine, output);
+    }
+
+    [Fact]
+    public void A_card_with_pictures_from_several_cameras_names_each_starting_with_the_one_that_took_most()
+    {
+        _box.OnCard("DCIM/IMG_0001.JPG", Saturday, Sandbox.JpegTakenAt(Saturday, R6));
+        _box.OnCard("DCIM/IMG_0002.JPG", Saturday, Sandbox.JpegTakenAt(Saturday.AddSeconds(1), FiveD));
+        _box.OnCard("DCIM/IMG_0003.JPG", Saturday, Sandbox.JpegTakenAt(Saturday.AddSeconds(2), FiveD));
+        _box.OnCard("DCIM/IMG_0004.JPG", Saturday, Sandbox.JpegTakenAt(Saturday.AddSeconds(3), "ILCE-7M4"));
+        _box.OnCard("DCIM/IMG_0005.JPG", Saturday, Sandbox.JpegTakenAt(Saturday.AddSeconds(4)));
+
+        var (_, output) = _box.Offload();
+
+        Assert.Contains("from 1 shooting day, taken with Canon EOS 5D Mark IV, Canon EOS R6 and ILCE-7M4." + Environment.NewLine, output);
+    }
+
+    [Fact]
     public void The_time_recorded_in_a_picture_decides_the_day_for_the_whole_shot()
     {
         var afterTheWedding = new DateTime(2026, 7, 1, 9, 0, 0);
