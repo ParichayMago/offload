@@ -8,6 +8,9 @@ public sealed class OffloadTests : IDisposable
     private static readonly DateTime Saturday = new(2026, 6, 13, 15, 4, 5);
     private static readonly DateTime Sunday = new(2026, 6, 14, 11, 0, 0);
 
+    private const string R6 = "Canon EOS R6";
+    private const string FiveD = "Canon EOS 5D Mark IV";
+
     private readonly Sandbox _box = new();
 
     public void Dispose() => _box.Dispose();
@@ -450,6 +453,198 @@ public sealed class OffloadTests : IDisposable
         Assert.Equal(otherCamera, File.ReadAllBytes(_box.InArchive("2026-06-13", "IMG_0001.CR3")));
         Assert.Equal(raw, File.ReadAllBytes(_box.InArchive("2026-06-13", "IMG_0001-2.CR3")));
         Assert.Equal(jpeg, File.ReadAllBytes(_box.InArchive("2026-06-13", "IMG_0001-2.JPG")));
+    }
+
+    [Fact]
+    public void A_second_bodys_frame_is_not_put_beside_the_first_bodys_raw_only_frame_of_the_same_number()
+    {
+        var later = Saturday.AddMinutes(10);
+        _box.OnCard("DCIM/100CANON/IMG_0108.CR3", Saturday, Sandbox.RawTakenAt(Saturday, R6));
+        _box.OnCard("DCIM/100CANON/IMG_0108.JPG", Saturday, Sandbox.JpegTakenAt(Saturday, R6));
+        var rawOnly = _box.OnCard("DCIM/100CANON/IMG_0109.CR3", Saturday, Sandbox.RawTakenAt(Saturday.AddSeconds(1), R6));
+        _box.Offload();
+        _box.NextCard();
+        _box.OnCard("DCIM/100EOS5D/IMG_0108.CR2", later, Sandbox.RawTakenAt(later, FiveD));
+        _box.OnCard("DCIM/100EOS5D/IMG_0108.JPG", later, Sandbox.JpegTakenAt(later, FiveD));
+        var otherRaw = _box.OnCard("DCIM/100EOS5D/IMG_0109.CR2", later, Sandbox.RawTakenAt(later.AddSeconds(1), FiveD));
+        var otherJpeg = _box.OnCard("DCIM/100EOS5D/IMG_0109.JPG", later, Sandbox.JpegTakenAt(later.AddSeconds(1), FiveD));
+
+        var (exitCode, output) = _box.Offload();
+        var (laterExitCode, laterOutput) = _box.Offload();
+
+        var inArchive = new[]
+        {
+            "2026-06-13/IMG_0108-2.CR2", "2026-06-13/IMG_0108-2.JPG", "2026-06-13/IMG_0108.CR3", "2026-06-13/IMG_0108.JPG",
+            "2026-06-13/IMG_0109-2.CR2", "2026-06-13/IMG_0109-2.JPG", "2026-06-13/IMG_0109.CR3",
+        };
+        Assert.Equal(0, exitCode);
+        Assert.Contains("4 files   4 copied", output);
+        Assert.Contains("  IMG_0108.CR2 to IMG_0109.CR2 are in 2026-06-13 as IMG_0108-2.CR2 to IMG_0109-2.CR2 (2 files)", output);
+        Assert.Contains("  IMG_0108.JPG to IMG_0109.JPG are in 2026-06-13 as IMG_0108-2.JPG to IMG_0109-2.JPG (2 files)", output);
+        Assert.DoesNotContain("CHECK YOUR ARCHIVE", output);
+        Assert.Equal(0, laterExitCode);
+        Assert.Contains("4 files   4 already in the archive", laterOutput);
+        Assert.Equal(inArchive, _box.ArchiveListing());
+        Assert.Equal(rawOnly, File.ReadAllBytes(_box.InArchive("2026-06-13", "IMG_0109.CR3")));
+        Assert.Equal(otherRaw, File.ReadAllBytes(_box.InArchive("2026-06-13", "IMG_0109-2.CR2")));
+        Assert.Equal(otherJpeg, File.ReadAllBytes(_box.InArchive("2026-06-13", "IMG_0109-2.JPG")));
+    }
+
+    [Theory]
+    [InlineData(FiveD, null, 0)] // another model, firing in the same second
+    [InlineData(R6, "028021000135", 0)] // a second body of the same model
+    [InlineData(R6, "028021000042", 90)] // the same body, numbering from the start again on a fresh card
+    [InlineData(null, null, 90)] // a picture that does not say which camera took it
+    public void A_file_of_another_kind_with_the_same_number_is_a_different_picture_unless_camera_and_moment_agree(
+        string? camera, string? bodyNumber, int secondsLater)
+    {
+        var jpeg = _box.OnCard("DCIM/IMG_0109.JPG", Saturday, Sandbox.JpegTakenAt(Saturday, R6, "028021000042"));
+        _box.Offload();
+        _box.NextCard();
+        var taken = Saturday.AddSeconds(secondsLater);
+        var raw = _box.OnCard("DCIM/IMG_0109.CR3", taken, Sandbox.RawTakenAt(taken, camera, bodyNumber));
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("  IMG_0109.CR3 is in 2026-06-13 as IMG_0109-2.CR3", output);
+        Assert.Equal(new[] { "2026-06-13/IMG_0109-2.CR3", "2026-06-13/IMG_0109.JPG" }, _box.ArchiveListing());
+        Assert.Equal(jpeg, File.ReadAllBytes(_box.InArchive("2026-06-13", "IMG_0109.JPG")));
+        Assert.Equal(raw, File.ReadAllBytes(_box.InArchive("2026-06-13", "IMG_0109-2.CR3")));
+    }
+
+    [Fact]
+    public void Clips_and_pictures_that_say_nothing_about_themselves_do_not_share_a_number_across_cards()
+    {
+        _box.OnCard("DCIM/MVI_0109.MP4", Saturday);
+        _box.OnCard("DCIM/IMG_0110.CR3", Saturday);
+        _box.Offload();
+        _box.NextCard();
+        _box.OnCard("DCIM/MVI_0109.MOV", Saturday);
+        _box.OnCard("DCIM/IMG_0110.JPG", Saturday);
+
+        var (exitCode, _) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal(
+            new[]
+            {
+                "2026-06-13/IMG_0110-2.JPG", "2026-06-13/IMG_0110.CR3", "2026-06-13/MVI_0109-2.MOV", "2026-06-13/MVI_0109.MP4",
+            },
+            _box.ArchiveListing());
+    }
+
+    [Fact]
+    public void The_JPEGs_of_a_camera_that_writes_raw_and_JPEG_to_separate_cards_join_their_raw_files()
+    {
+        _box.OnCard("DCIM/100CANON/IMG_0109.CR3", Saturday, Sandbox.RawTakenAt(Saturday, R6, "028021000042"));
+        _box.OnCard("DCIM/100CANON/IMG_0110.CR3", Saturday, Sandbox.RawTakenAt(Saturday.AddSeconds(1), R6, "028021000042"));
+        _box.Offload();
+        _box.NextCard();
+        _box.OnCard("DCIM/100CANON/IMG_0109.JPG", Saturday, Sandbox.JpegTakenAt(Saturday, R6, "028021000042"));
+        _box.OnCard("DCIM/100CANON/IMG_0110.JPG", Saturday, Sandbox.JpegTakenAt(Saturday.AddSeconds(1), R6, "028021000042"));
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("2 files   2 copied", output);
+        Assert.DoesNotContain("different name", output);
+        Assert.Equal(
+            new[] { "2026-06-13/IMG_0109.CR3", "2026-06-13/IMG_0109.JPG", "2026-06-13/IMG_0110.CR3", "2026-06-13/IMG_0110.JPG" },
+            _box.ArchiveListing());
+    }
+
+    [Fact]
+    public void Frames_of_two_bodies_already_sharing_a_number_stay_as_they_are_and_can_be_parted_by_hand()
+    {
+        // What an earlier version left: the second body's raw and JPEG beside the first body's raw-only frame.
+        var later = Saturday.AddMinutes(10);
+        var firstBody = Sandbox.RawTakenAt(Saturday, R6);
+        var secondRaw = Sandbox.RawTakenAt(later, FiveD);
+        var secondJpeg = Sandbox.JpegTakenAt(later, FiveD);
+        Sandbox.Put(_box.InArchive("2026-06-13", "IMG_0109.CR3"), Saturday, firstBody);
+        Sandbox.Put(_box.InArchive("2026-06-13", "IMG_0109.CR2"), later, secondRaw);
+        Sandbox.Put(_box.InArchive("2026-06-13", "IMG_0109.JPG"), later, secondJpeg);
+
+        void FirstBodysCard()
+        {
+            _box.NextCard();
+            _box.OnCard("DCIM/IMG_0109.CR3", Saturday, firstBody);
+        }
+
+        void SecondBodysCard()
+        {
+            _box.NextCard();
+            _box.OnCard("DCIM/IMG_0109.CR2", later, secondRaw);
+            _box.OnCard("DCIM/IMG_0109.JPG", later, secondJpeg);
+        }
+
+        FirstBodysCard();
+        var (_, firstOutput) = _box.Offload("--day-starts", "00:00");
+        SecondBodysCard();
+        var (_, secondOutput) = _box.Offload();
+
+        Assert.Contains("1 file   1 already in the archive", firstOutput);
+        Assert.Contains("2 files   2 already in the archive", secondOutput);
+        Assert.DoesNotContain("different name", firstOutput + secondOutput);
+        Assert.Equal(
+            new[] { "2026-06-13/IMG_0109.CR2", "2026-06-13/IMG_0109.CR3", "2026-06-13/IMG_0109.JPG" }, _box.ArchiveListing());
+
+        File.Move(_box.InArchive("2026-06-13", "IMG_0109.CR2"), _box.InArchive("2026-06-13", "IMG_0109-2.CR2"));
+        File.Move(_box.InArchive("2026-06-13", "IMG_0109.JPG"), _box.InArchive("2026-06-13", "IMG_0109-2.JPG"));
+        var (exitCode, partedOutput) = _box.Offload();
+        FirstBodysCard();
+        var (_, firstOutputAgain) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("2 files   2 already in the archive", partedOutput);
+        Assert.Contains("  IMG_0109.CR2 is in 2026-06-13 as IMG_0109-2.CR2", partedOutput);
+        Assert.DoesNotContain("CHECK YOUR ARCHIVE", partedOutput);
+        Assert.Contains("1 file   1 already in the archive", firstOutputAgain);
+        Assert.DoesNotContain("different name", firstOutputAgain);
+        Assert.Equal(
+            new[] { "2026-06-13/IMG_0109-2.CR2", "2026-06-13/IMG_0109-2.JPG", "2026-06-13/IMG_0109.CR3" }, _box.ArchiveListing());
+    }
+
+    [Fact]
+    public void A_frame_stored_under_another_name_is_not_copied_again_once_the_frame_it_made_way_for_is_deleted()
+    {
+        _box.OnCard("DCIM/IMG_0109.CR3", Saturday, Sandbox.RawTakenAt(Saturday, R6));
+        _box.Offload();
+        _box.NextCard();
+        var later = Saturday.AddMinutes(10);
+        _box.OnCard("DCIM/IMG_0109.CR2", later, Sandbox.RawTakenAt(later, FiveD));
+        _box.OnCard("DCIM/IMG_0109.JPG", later, Sandbox.JpegTakenAt(later, FiveD));
+        _box.Offload();
+        File.Delete(_box.InArchive("2026-06-13", "IMG_0109.CR3"));
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("2 files   2 already in the archive", output);
+        Assert.Equal(new[] { "2026-06-13/IMG_0109-2.CR2", "2026-06-13/IMG_0109-2.JPG" }, _box.ArchiveListing());
+    }
+
+    [Fact]
+    public void A_deleted_JPEG_goes_back_beside_its_raw_file_from_the_other_card_even_when_that_is_gone_too()
+    {
+        _box.OnCard("DCIM/IMG_0109.CR3", Saturday, Sandbox.RawTakenAt(Saturday, R6));
+        _box.Offload();
+        _box.NextCard();
+        var jpeg = _box.OnCard("DCIM/IMG_0109.JPG", Saturday, Sandbox.JpegTakenAt(Saturday, R6));
+        _box.Offload();
+        File.Delete(_box.InArchive("2026-06-13", "IMG_0109.JPG"));
+
+        var (_, output) = _box.Offload();
+        File.Delete(_box.InArchive("2026-06-13", "IMG_0109.JPG"));
+        File.Delete(_box.InArchive("2026-06-13", "IMG_0109.CR3"));
+        var (_, outputWithBothGone) = _box.Offload();
+
+        var putBack = $"  {Path.Combine("2026-06-13", "IMG_0109.JPG")} was missing from the archive. It has been copied from this card again.";
+        Assert.Contains(putBack, output);
+        Assert.Contains(putBack, outputWithBothGone);
+        Assert.Equal(new[] { "2026-06-13/IMG_0109.JPG" }, _box.ArchiveListing());
+        Assert.Equal(jpeg, File.ReadAllBytes(_box.InArchive("2026-06-13", "IMG_0109.JPG")));
     }
 
     [Theory]

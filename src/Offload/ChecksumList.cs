@@ -37,6 +37,9 @@ internal sealed class ChecksumList
         }
     }
 
+    /// <summary>Every name on record, as written in the list.</summary>
+    public IEnumerable<string> Names => _byName.Keys;
+
     public byte[]? Find(string name) => _byName.GetValueOrDefault(name);
 
     /// <summary>The names under which this exact content has been recorded.</summary>

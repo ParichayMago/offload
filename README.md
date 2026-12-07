@@ -169,6 +169,20 @@ at all is reported too.
   Stored under a different name from the card's, because that name was already taken in the day's folder (13 files):
     IMG_0001.JPG to IMG_0013.JPG are in 2026-06-13 as IMG_0001-2.JPG to IMG_0013-2.JPG (13 files)
   ```
+- The name is taken whatever kind of file has it. With one body's raw-only `IMG_0001.CR3` in the
+  folder, a second body's `IMG_0001.CR2` and `IMG_0001.JPG` are stored as `IMG_0001-2.CR2` and
+  `IMG_0001-2.JPG`, so that the JPEG cannot pass for the JPEG of the first body's raw file.
+- A file with the same number and another extension counts as the same picture only when both say so
+  themselves: the same capture time and the same camera (its model and, where the files give it, the
+  serial number of the body). That is how the JPEGs of a camera that writes raw files to one card and
+  JPEGs to a second end up beside their raw files. Clips, and pictures that do not carry these
+  details, count as different pictures.
+- `-2` marks a name that was already in use, not a camera. A second body's pictures whose numbers the
+  first body did not use that day keep the names they have on the card.
+- Frames of two bodies that an earlier version of offload stored under one number stay as they are:
+  running either card again renames and copies nothing. To part them, rename the second body's files
+  yourself (`IMG_0001.CR2` to `IMG_0001-2.CR2`, `IMG_0001.JPG` to `IMG_0001-2.JPG`). Running that
+  card again then finds them under those names.
 - Each day folder also holds `checksums.sha256`, the checksum of every file as it was when it was
   copied. This is what tells a file that has changed or gone missing from a different picture with
   the same name.

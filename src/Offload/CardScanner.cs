@@ -13,7 +13,12 @@ internal sealed record ShotFile(CardFile File, string Head, string Tail, string 
 }
 
 /// <summary>Everything the camera wrote for one press of the shutter: raw, JPEG, and any sidecar files.</summary>
-internal sealed record Shot(IReadOnlyList<ShotFile> Files, DateOnly Day);
+/// <param name="Capture">What the picture itself says about its taking; null for video, sound and pictures that do not say.</param>
+internal sealed record Shot(IReadOnlyList<ShotFile> Files, DateOnly Day, Capture? Capture)
+{
+    /// <summary>The name its files share, such as IMG_0001: what they are called before any extension or sidecar ending.</summary>
+    public string Frame => Files[0].Head;
+}
 
 internal sealed record UnreadableFolder(string RelativePath, string Reason);
 
@@ -130,21 +135,21 @@ internal sealed class CardScanner
         foreach (var shotFiles in byStem.Values.OrderBy(v => v[0].File.RelativePath, StringComparer.OrdinalIgnoreCase))
         {
             _cancel.ThrowIfCancellationRequested();
-            _shots.Add(new Shot(shotFiles, ShootingDay(shotFiles)));
+            _shots.Add(ToShot(shotFiles));
             _filesSeen += shotFiles.Count;
             _progress?.Invoke(_filesSeen);
         }
     }
 
-    private DateOnly ShootingDay(List<ShotFile> files)
+    private Shot ToShot(List<ShotFile> files)
     {
         var media = files.Where(f => f.IsMedia).ToList();
-        var taken = media
-                .Where(f => FileKinds.MayHoldCaptureTime(f.Extension))
-                .Select(f => CaptureTime.Read(f.File.FullPath))
-                .FirstOrDefault(t => t is not null)
-            ?? media.Min(f => f.File.Modified);
-        return DateOnly.FromDateTime(taken - _dayStarts);
+        var capture = media
+            .Where(f => FileKinds.MayHoldCaptureTime(f.Extension))
+            .Select(f => Capture.Read(f.File.FullPath))
+            .FirstOrDefault(c => c is not null);
+        var taken = capture?.Taken ?? media.Min(f => f.File.Modified);
+        return new Shot(files, DateOnly.FromDateTime(taken - _dayStarts), capture);
     }
 
     private CardFile ToCardFile(FileInfo file) =>

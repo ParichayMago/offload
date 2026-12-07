@@ -121,20 +121,10 @@ internal sealed class Sandbox : IDisposable
         return (exitCode, output.ToString());
     }
 
-    /// <summary>The smallest JPEG that says when it was taken.</summary>
-    public static byte[] JpegTakenAt(DateTime taken)
+    /// <summary>The smallest JPEG that says when it was taken and, if wanted, by which camera body.</summary>
+    public static byte[] JpegTakenAt(DateTime taken, string? camera = null, string? bodyNumber = null)
     {
-        var stamp = Encoding.ASCII.GetBytes(taken.ToString("yyyy:MM:dd HH:mm:ss") + "\0");
-
-        // TIFF header, one IFD pointing at the Exif IFD, the Exif IFD holding DateTimeOriginal, then the text.
-        var tiff = new byte[44 + stamp.Length];
-        var t = tiff.AsSpan();
-        "II*\0"u8.CopyTo(t);
-        BinaryPrimitives.WriteUInt32LittleEndian(t[4..], 8);
-        WriteIfd(t[8..], tag: 0x8769, type: 4, count: 1, value: 26);
-        WriteIfd(t[26..], tag: 0x9003, type: 2, count: (uint)stamp.Length, value: 44);
-        stamp.CopyTo(t[44..]);
-
+        var tiff = Tiff(taken, camera, bodyNumber);
         var jpeg = new MemoryStream();
         jpeg.Write(new byte[] { 0xFF, 0xD8, 0xFF, 0xE1 });
         var length = new byte[2];
@@ -146,14 +136,71 @@ internal sealed class Sandbox : IDisposable
         return jpeg.ToArray();
     }
 
-    private static void WriteIfd(Span<byte> at, ushort tag, ushort type, uint count, uint value)
+    /// <summary>The smallest raw file that says the same: like most raw formats, a TIFF.</summary>
+    public static byte[] RawTakenAt(DateTime taken, string? camera = null, string? bodyNumber = null) =>
+        Tiff(taken, camera, bodyNumber);
+
+    /// <summary>A TIFF header, the main IFD (camera model, pointer to the Exif IFD), the Exif IFD, then the texts.</summary>
+    private static byte[] Tiff(DateTime taken, string? camera, string? bodyNumber)
     {
-        BinaryPrimitives.WriteUInt16LittleEndian(at, 1);
-        BinaryPrimitives.WriteUInt16LittleEndian(at[2..], tag);
-        BinaryPrimitives.WriteUInt16LittleEndian(at[4..], type);
-        BinaryPrimitives.WriteUInt32LittleEndian(at[6..], count);
-        BinaryPrimitives.WriteUInt32LittleEndian(at[10..], value);
-        BinaryPrimitives.WriteUInt32LittleEndian(at[14..], 0);
+        const ushort Model = 0x0110, ExifIfd = 0x8769, DateTimeOriginal = 0x9003, BodySerialNumber = 0xA431;
+
+        var main = new List<(ushort Tag, string? Text)>();
+        if (camera is not null)
+            main.Add((Model, camera));
+        main.Add((ExifIfd, null));
+
+        var exif = new List<(ushort Tag, string? Text)> { (DateTimeOriginal, taken.ToString("yyyy:MM:dd HH:mm:ss")) };
+        if (bodyNumber is not null)
+            exif.Add((BodySerialNumber, bodyNumber));
+
+        var exifAt = 8 + IfdSize(main.Count);
+        var texts = new MemoryStream();
+        var textsAt = exifAt + IfdSize(exif.Count);
+
+        var tiff = new byte[textsAt];
+        "II*\0"u8.CopyTo(tiff);
+        BinaryPrimitives.WriteUInt32LittleEndian(tiff.AsSpan(4), 8);
+        WriteIfd(tiff.AsSpan(8), main);
+        WriteIfd(tiff.AsSpan(exifAt), exif);
+        return tiff.Concat(texts.ToArray()).ToArray();
+
+        static int IfdSize(int entries) => 2 + (12 * entries) + 4;
+
+        void WriteIfd(Span<byte> at, List<(ushort Tag, string? Text)> entries)
+        {
+            BinaryPrimitives.WriteUInt16LittleEndian(at, (ushort)entries.Count);
+            at = at[2..];
+            foreach (var (tag, text) in entries)
+            {
+                BinaryPrimitives.WriteUInt16LittleEndian(at, tag);
+                if (text is null)
+                {
+                    BinaryPrimitives.WriteUInt16LittleEndian(at[2..], 4);
+                    BinaryPrimitives.WriteUInt32LittleEndian(at[4..], 1);
+                    BinaryPrimitives.WriteUInt32LittleEndian(at[8..], (uint)exifAt);
+                }
+                else
+                {
+                    var ascii = Encoding.ASCII.GetBytes(text + "\0");
+                    BinaryPrimitives.WriteUInt16LittleEndian(at[2..], 2);
+                    BinaryPrimitives.WriteUInt32LittleEndian(at[4..], (uint)ascii.Length);
+
+                    // A text of up to four bytes sits in the entry itself; a longer one after the IFDs.
+                    if (ascii.Length <= 4)
+                    {
+                        ascii.CopyTo(at[8..]);
+                    }
+                    else
+                    {
+                        BinaryPrimitives.WriteUInt32LittleEndian(at[8..], (uint)(textsAt + texts.Length));
+                        texts.Write(ascii);
+                    }
+                }
+
+                at = at[12..];
+            }
+        }
     }
 
     private static string TestCardsFolder()

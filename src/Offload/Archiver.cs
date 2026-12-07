@@ -83,6 +83,7 @@ internal sealed class Archiver
     private readonly List<string> _redated = new();
     private readonly HashSet<string> _atTopOfArchive = new();
     private readonly Dictionary<string, InnerFolders> _innerFolders = new();
+    private readonly Dictionary<string, FrameNames> _frameNames = new();
     private long _bytesDone;
 
     /// <summary>Lets tests damage a copy between writing and reading back.</summary>
@@ -184,10 +185,13 @@ internal sealed class Archiver
         }
 
         ChecksumList checksums;
+        FrameNames frameNames;
         try
         {
             if (!_checksums.TryGetValue(dayFolder, out checksums!))
                 _checksums[dayFolder] = checksums = new ChecksumList(dayFolder);
+            if (!_frameNames.TryGetValue(dayFolder, out frameNames!))
+                _frameNames[dayFolder] = frameNames = new FrameNames(dayFolder, checksums.Names);
         }
         catch (Exception e) when (IsFileTrouble(e))
         {
@@ -198,7 +202,9 @@ internal sealed class Archiver
 
         // Two cameras, or one camera whose counter has rolled over, can produce different pictures with the
         // same name on the same day. Nothing in the archive is ever overwritten: the whole shot moves on to
-        // IMG_0001-2.*, IMG_0001-3.* and so on until every one of its files is either new or already there.
+        // IMG_0001-2.*, IMG_0001-3.* and so on until every one of its files is either new or already there,
+        // and no other picture goes by that name: an IMG_0001.JPG beside another camera's IMG_0001.CR3
+        // would pass for that raw file's JPEG.
         var alreadyThere = new Dictionary<ShotFile, string>();
         var suspects = new List<Suspect>();
         string counter;
@@ -206,6 +212,7 @@ internal sealed class Archiver
         {
             counter = attempt == 1 ? "" : $"-{attempt}";
             var nameTaken = false;
+            var suspectsBefore = suspects.Count;
             alreadyThere.Clear();
 
             foreach (var file in pending.ToList())
@@ -225,6 +232,17 @@ internal sealed class Archiver
 
                 if (nameTaken)
                     break;
+            }
+
+            if (!nameTaken)
+            {
+                var raisedHere = suspects.GetRange(suspectsBefore, suspects.Count - suspectsBefore);
+                var wasHere = raisedHere.Any(s => s.Suspicion == Suspicion.MissingCopyOfCardFile);
+                nameTaken = IsAnotherPicturesName(shot, pending, counter, dayFolder, checksums, frameNames, alreadyThere, wasHere);
+
+                // A shot that belongs under the next name is not missing from under this one.
+                if (nameTaken)
+                    suspects.RemoveAll(s => raisedHere.Contains(s) && s.Suspicion == Suspicion.MissingCopyOfCardFile);
             }
 
             if (!nameTaken)
@@ -249,6 +267,8 @@ internal sealed class Archiver
             {
                 cardHashes.TryGetValue(file, out var earlierHash);
                 var problem = CopyAndProve(file, target, checksums, earlierHash, cancel);
+                if (problem is null)
+                    frameNames.Add(Path.GetFileName(target));
                 results.Add(problem is null
                     ? new FileResult(file, shot.Day, folderName, Outcome.Copied, target, null)
                     : new FileResult(file, shot.Day, folderName, Outcome.Failed, null, problem));
@@ -275,6 +295,46 @@ internal sealed class Archiver
                 cardCopy is null ? null : Path.GetRelativePath(dayFolder, cardCopy), suspect.Reason));
         }
     }
+
+    /// <summary>
+    /// True when a shot must not be given a name because another picture in the day's folder goes by it,
+    /// under whatever extension. A file there that is not the shot's own is another picture unless it says
+    /// it was taken at the same moment by the same camera, as the JPEGs of a camera that writes its raw
+    /// files to one card and its JPEGs to a second do.
+    /// </summary>
+    /// <param name="alreadyThere">The shot's files that the archive holds under this name.</param>
+    /// <param name="wasHere">True when the checksum list says a file of the shot was archived under this name.</param>
+    private static bool IsAnotherPicturesName(
+        Shot shot, List<ShotFile> pending, string counter, string dayFolder, ChecksumList checksums, FrameNames frameNames,
+        Dictionary<ShotFile, string> alreadyThere, bool wasHere)
+    {
+        // A shot that is already here stays, whatever is beside it: moving on would copy it a second time.
+        if (pending.All(alreadyThere.ContainsKey) || alreadyThere.Values.Any(held => Path.GetDirectoryName(held) == dayFolder))
+            return false;
+
+        var own = shot.Files.Select(f => f.ArchiveName(counter)).ToHashSet(StringComparer.Ordinal);
+        var others = frameNames.Of(shot.Frame + counter).Where(name => !own.Contains(name)).ToList();
+
+        var present = others.Where(name => File.Exists(Path.Combine(dayFolder, name))).ToList();
+        if (present.Count > 0)
+            return !present.All(name =>
+                shot.Capture is { } ofShot
+                && Capture.Read(Path.Combine(dayFolder, name)) is { } ofOther
+                && ofShot.IsSamePictureAs(ofOther));
+
+        // With nothing else here now, a shot that the checksum list places here goes back here. Failing
+        // that, the name stays kept for a picture on record that has gone missing, as it does for one
+        // that had the very name of a file on the card.
+        return !wasHere
+            && others.Any(name => checksums.Find(name) is { } recorded && !IsUnderAnotherName(checksums, dayFolder, name, recorded));
+    }
+
+    /// <summary>
+    /// True for a file on record that was renamed within its folder, as when tidying up after a bad copy:
+    /// what was recorded under its name is in the folder under another.
+    /// </summary>
+    private static bool IsUnderAnotherName(ChecksumList checksums, string folder, string name, byte[] recorded) =>
+        checksums.NamesOf(recorded).Any(other => other != name && File.Exists(Path.Combine(folder, other)));
 
     /// <summary>
     /// True when the archive has gone away: its folder is missing, or, where an unplugged drive leaves an
@@ -334,9 +394,7 @@ internal sealed class Archiver
                 return (Name.Free, target);
             }
 
-            // A file that was renamed within its folder, as when tidying up after a bad copy, is not missing.
-            var folder = Path.GetDirectoryName(target)!;
-            if (checksums.NamesOf(recorded).Any(other => other != name && File.Exists(Path.Combine(folder, other))))
+            if (IsUnderAnotherName(checksums, Path.GetDirectoryName(target)!, name, recorded))
                 return (Name.Free, target);
 
             suspects.Add(new Suspect(file, target, Suspicion.MissingAndNotOnThisCard));
