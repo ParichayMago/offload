@@ -711,7 +711,7 @@ public sealed class OffloadTests : IDisposable
 
         var results = archiver.Archive(card);
         var output = new StringWriter();
-        var safe = Report.Write(output, card, results, archiver.Warnings, archiver.CardLostAt);
+        var safe = Report.Write(output, card, results, archiver.Warnings, archiver.Redated, archiver.CardLostAt);
 
         Assert.False(safe);
         Assert.Equal(new[] { Outcome.Copied, Outcome.Failed }, results.Select(r => r.Outcome));
@@ -798,7 +798,7 @@ public sealed class OffloadTests : IDisposable
 
         var results = archiver.Archive(card);
         var output = new StringWriter();
-        var safe = Report.Write(output, card, results, archiver.Warnings, archiver.CardLostAt);
+        var safe = Report.Write(output, card, results, archiver.Warnings, archiver.Redated, archiver.CardLostAt);
 
         Assert.False(safe);
         Assert.Equal(
@@ -833,7 +833,7 @@ public sealed class OffloadTests : IDisposable
 
         var results = archiver.Archive(card);
         var output = new StringWriter();
-        var safe = Report.Write(output, card, results, archiver.Warnings, archiver.CardLostAt);
+        var safe = Report.Write(output, card, results, archiver.Warnings, archiver.Redated, archiver.CardLostAt);
 
         Assert.False(safe);
         Assert.Empty(results);
@@ -866,7 +866,7 @@ public sealed class OffloadTests : IDisposable
 
         var results = archiver.Archive(card);
         var output = new StringWriter();
-        var safe = Report.Write(output, card, results, archiver.Warnings, archiver.CardLostAt);
+        var safe = Report.Write(output, card, results, archiver.Warnings, archiver.Redated, archiver.CardLostAt);
 
         Assert.False(safe);
         Assert.Equal(new[] { Outcome.Failed, Outcome.Copied, Outcome.Copied }, results.Select(r => r.Outcome));
@@ -882,6 +882,66 @@ public sealed class OffloadTests : IDisposable
             output.ToString());
         Assert.DoesNotContain("IMG_0004", output.ToString());
         Assert.Equal(new[] { "2026-06-13/IMG_0002.CR3", "2026-06-13/IMG_0003.CR3" }, _box.ArchiveListing());
+    }
+
+    [SkippableOnWindowsFact]
+    public void A_picture_finished_just_as_the_card_is_pulled_out_keeps_the_date_it_had_on_the_card()
+    {
+        _box.OnCard("DCIM/IMG_0001.JPG", Saturday);
+        _box.OnCard("DCIM/IMG_0002.JPG", Saturday);
+        var card = CardScanner.Scan(_box.Card, TimeSpan.Zero);
+        var pulled = false;
+        var archiver = new Archiver(_box.Archive, progress: (_, bytesDone) =>
+        {
+            // The first picture has been read in full by now, but the copy is not finished with it.
+            if (pulled || bytesDone == 0)
+                return;
+            pulled = true;
+            _box.PullCard();
+        });
+
+        var results = archiver.Archive(card);
+
+        Assert.Equal(new[] { Outcome.Copied }, results.Select(r => r.Outcome));
+        Assert.Equal(Path.Combine("DCIM", "IMG_0002.JPG"), archiver.CardLostAt?.RelativePath);
+        Assert.Equal(Saturday, File.GetLastWriteTime(_box.InArchive("2026-06-13", "IMG_0001.JPG")));
+    }
+
+    [Fact]
+    public void A_picture_left_with_an_impossible_date_gets_the_cards_date_when_the_card_is_run_again()
+    {
+        _box.OnCard("DCIM/IMG_0001.JPG", Saturday);
+        _box.OnCard("DCIM/IMG_0002.JPG", Saturday);
+        _box.Offload();
+        File.SetLastWriteTimeUtc(_box.InArchive("2026-06-13", "IMG_0002.JPG"), new DateTime(1901, 12, 13, 20, 45, 52, DateTimeKind.Utc));
+
+        var (exitCode, output) = _box.Offload();
+        var (_, laterOutput) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal(Saturday, File.GetLastWriteTime(_box.InArchive("2026-06-13", "IMG_0002.JPG")));
+        Assert.Contains(
+            "Gave 1 file in the archive the date it has on the card. It was dated before 1980, " +
+            "which is what a copy cut short by a pulled card could leave behind:" + Environment.NewLine +
+            $"  {Path.Combine("2026-06-13", "IMG_0002.JPG")}" + Environment.NewLine,
+            output);
+        Assert.Contains("SAFE TO FORMAT. All 2 files are in the archive", output);
+        Assert.DoesNotContain("the date it has on the card", laterOutput);
+    }
+
+    [Fact]
+    public void A_picture_given_another_date_in_the_archive_keeps_it()
+    {
+        var afterTheWedding = new DateTime(2026, 7, 1, 9, 0, 0);
+        _box.OnCard("DCIM/IMG_0001.JPG", Saturday);
+        _box.Offload();
+        File.SetLastWriteTime(_box.InArchive("2026-06-13", "IMG_0001.JPG"), afterTheWedding);
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal(afterTheWedding, File.GetLastWriteTime(_box.InArchive("2026-06-13", "IMG_0001.JPG")));
+        Assert.DoesNotContain("the date it has on the card", output);
     }
 
     [Fact]
@@ -989,6 +1049,16 @@ public sealed class OffloadTests : IDisposable
 
         Assert.Equal(2, exitCode);
         Assert.Contains("offload --help", output.ToString());
+    }
+}
+
+/// <summary>Windows does not let a card's folder be taken away while a file on it is open, which is how a pulled card is played here.</summary>
+internal sealed class SkippableOnWindowsFactAttribute : FactAttribute
+{
+    public SkippableOnWindowsFactAttribute()
+    {
+        if (OperatingSystem.IsWindows())
+            Skip = "Needs a system where a folder can be moved away while a file in it is open.";
     }
 }
 

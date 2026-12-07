@@ -59,6 +59,11 @@ Put the card back in and run the same command again to carry on; files already i
 The card counts as gone when the folders its pictures were found in are no longer there. Anything
 that failed while the card was still in place is listed as well.
 
+Early versions could leave the last picture finished before the card went dated 13 December 1901.
+Running that card again puts it right: a picture in the archive that matches the card's but is dated
+before 1980, earlier than any card can record, is given the card's date, and the report names it. A
+picture carrying any later date keeps it, in case you set it on purpose.
+
 ## The start of the day belongs to the archive
 
 A card copied with one start of day and run again with another would land in two day folders, so

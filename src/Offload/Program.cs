@@ -133,7 +133,7 @@ internal static class Program
             var results = archiver.Archive(card, cancel);
             status.Clear();
 
-            return Report.Write(output, card, results, archiver.Warnings, archiver.CardLostAt) ? Safe : NotSafe;
+            return Report.Write(output, card, results, archiver.Warnings, archiver.Redated, archiver.CardLostAt) ? Safe : NotSafe;
         }
         catch (OperationCanceledException)
         {

@@ -59,6 +59,7 @@ internal sealed class Archiver
     private readonly byte[] _buffer = new byte[BufferSize];
     private readonly Dictionary<string, ChecksumList> _checksums = new();
     private readonly Dictionary<string, ArchiveWarning> _warnings = new();
+    private readonly List<string> _redated = new();
     private long _bytesDone;
 
     /// <summary>Lets tests damage a copy between writing and reading back.</summary>
@@ -76,6 +77,9 @@ internal sealed class Archiver
     /// <summary>Files found in the archive during the run that are not what was once copied there.</summary>
     public IReadOnlyList<ArchiveWarning> Warnings =>
         _warnings.Values.OrderBy(w => w.ArchivePath, StringComparer.OrdinalIgnoreCase).ToList();
+
+    /// <summary>Archive files, relative to the archive folder, whose impossible date was replaced by the card's.</summary>
+    public IReadOnlyList<string> Redated => _redated;
 
     /// <summary>The file the copy had reached when the card went away, if it did.</summary>
     public CardFile? CardLostAt { get; private set; }
@@ -270,6 +274,7 @@ internal sealed class Archiver
         {
             // Files archived before checksums were kept, or put there by hand, are taken on once proven.
             checksums.Record(name, onCard);
+            ReplaceImpossibleDate(file, target);
             return Name.HoldsThisFile;
         }
 
@@ -280,6 +285,29 @@ internal sealed class Archiver
                 file, target, Same(recorded, onCard) ? Suspicion.ChangedCopyOfCardFile : Suspicion.ChangedAndNotOnThisCard));
 
         return Name.Taken;
+    }
+
+    /// <summary>
+    /// An archive can hold pictures dated 1901, left by a copy that ended just as the card was pulled out.
+    /// Cards cannot hold a date before 1980, so one that early is never the picture's own and gives way
+    /// to the card's. Any later date is left alone: it may have been set on purpose.
+    /// </summary>
+    private void ReplaceImpossibleDate(ShotFile file, string target)
+    {
+        const int FirstYearOnCards = 1980;
+
+        try
+        {
+            if (File.GetLastWriteTime(target).Year >= FirstYearOnCards || file.File.Modified.Year < FirstYearOnCards)
+                return;
+
+            File.SetLastWriteTime(target, file.File.Modified);
+            _redated.Add(Path.GetRelativePath(_archiveRoot, target));
+        }
+        catch (Exception e) when (IsFileTrouble(e))
+        {
+            // The picture itself is proven; only its date stays wrong.
+        }
     }
 
     private byte[] CardHash(ShotFile file, Dictionary<ShotFile, byte[]> cardHashes, CancellationToken cancel)
@@ -337,7 +365,8 @@ internal sealed class Archiver
             if (earlierCardHash is not null && !Same(cardHash, earlierCardHash))
                 return "the card gave different data when read a second time; the card or reader may be failing";
 
-            File.SetLastWriteTimeUtc(partial, File.GetLastWriteTimeUtc(file.File.FullPath));
+            // The date as found when the card was looked through: the card may be gone by now.
+            File.SetLastWriteTime(partial, file.File.Modified);
             BeforeReadBack?.Invoke(partial);
 
             if (!Same(cardHash, HashArchived(partial, cancel)))

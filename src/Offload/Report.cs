@@ -19,14 +19,16 @@ internal static class Report
     };
 
     /// <summary>Prints what happened and the verdict.</summary>
+    /// <param name="redated">Archive files whose impossible date was replaced by the card's.</param>
     /// <param name="cardLostAt">The file the copy had reached when the card went away, if it did.</param>
     /// <returns>True when every file is proven to be in the archive.</returns>
     public static bool Write(
         TextWriter output, CardContents card, IReadOnlyList<FileResult> results, IReadOnlyList<ArchiveWarning> warnings,
-        CardFile? cardLostAt)
+        IReadOnlyList<string> redated, CardFile? cardLostAt)
     {
         WriteDays(output, results);
         WriteRenamed(output, results);
+        WriteRedated(output, redated);
         if (cardLostAt is null)
             WriteLeftBehind(output, card.LeftBehind);
         WriteWarnings(output, warnings);
@@ -41,7 +43,7 @@ internal static class Report
 
         if (cardLostAt is not null)
         {
-            if (results.Count > 0 || warnings.Count > 0)
+            if (results.Count > 0 || warnings.Count > 0 || redated.Count > 0)
                 output.WriteLine();
             WriteCardGone(output, card, cardLostAt, secured, problems);
             return false;
@@ -198,6 +200,19 @@ internal static class Report
         public long? Number { get; }
         public (DateOnly, string, int, string, string, string) Series { get; }
         public string Folder { get; }
+    }
+
+    private static void WriteRedated(TextWriter output, IReadOnlyList<string> redated)
+    {
+        if (redated.Count == 0)
+            return;
+
+        output.WriteLine();
+        output.WriteLine(
+            $"Gave {Files(redated.Count)} in the archive the date {(redated.Count == 1 ? "it has" : "they have")} on the card. " +
+            $"{(redated.Count == 1 ? "It was" : "They were")} dated before 1980, " +
+            "which is what a copy cut short by a pulled card could leave behind:");
+        WriteList(output, redated);
     }
 
     private static void WriteLeftBehind(TextWriter output, IReadOnlyList<CardFile> leftBehind)
