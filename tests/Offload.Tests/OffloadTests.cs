@@ -56,6 +56,46 @@ public sealed class OffloadTests : IDisposable
     }
 
     [Fact]
+    public void A_card_with_only_clips_names_the_camera_that_the_file_beside_each_clip_gives()
+    {
+        static byte[] BesideClip(string device) => System.Text.Encoding.UTF8.GetBytes(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+            "<NonRealTimeMeta xmlns=\"urn:schemas-professionalDisc:nonRealTimeMeta:ver.2.00\" lastUpdate=\"2026-09-05T14:23:11+02:00\">\n" +
+            "\t<Duration value=\"250\"/>\n" +
+            $"\t{device}\n" +
+            "</NonRealTimeMeta>\n");
+
+        _box.OnCard("PRIVATE/M4ROOT/CLIP/C0001.MP4", Saturday);
+        _box.OnCard(
+            "PRIVATE/M4ROOT/CLIP/C0001M01.XML", Saturday,
+            BesideClip("<Device manufacturer=\"Sony\" modelName=\"ILCE-7M4\" serialNo=\"04817733\"/>"));
+        _box.OnCard("PRIVATE/M4ROOT/CLIP/C0002.MP4", Saturday);
+        _box.OnCard("PRIVATE/M4ROOT/CLIP/C0002M01.XML", Saturday, BesideClip("<Device manufacturer=\"Sony\""));
+        _box.OnCard("PRIVATE/M4ROOT/CLIP/C0003.MP4", Saturday);
+        _box.OnCard("PRIVATE/M4ROOT/CLIP/C0003M01.XML", Saturday, BesideClip("<Device manufacturer=\"Sony\"/>"));
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("from 1 shooting day, taken with ILCE-7M4." + Environment.NewLine, output);
+        Assert.Contains("SAFE TO FORMAT. All 6 files are in the archive", output);
+    }
+
+    [Fact]
+    public void Clips_and_pictures_of_one_camera_name_it_once()
+    {
+        _box.OnCard("DCIM/100MSDCF/DSC00101.JPG", Saturday, Sandbox.JpegTakenAt(Saturday, "ILCE-7M4"));
+        _box.OnCard("PRIVATE/M4ROOT/CLIP/C0001.MP4", Saturday);
+        _box.OnCard(
+            "PRIVATE/M4ROOT/CLIP/C0001M01.XML", Saturday,
+            System.Text.Encoding.UTF8.GetBytes("<NonRealTimeMeta><Device manufacturer=\"Sony\" modelName=\"ILCE-7M4\"/></NonRealTimeMeta>"));
+
+        var (_, output) = _box.Offload();
+
+        Assert.Contains("from 1 shooting day, taken with ILCE-7M4." + Environment.NewLine, output);
+    }
+
+    [Fact]
     public void A_card_with_pictures_from_several_cameras_names_each_starting_with_the_one_that_took_most()
     {
         _box.OnCard("DCIM/IMG_0001.JPG", Saturday, Sandbox.JpegTakenAt(Saturday, R6));

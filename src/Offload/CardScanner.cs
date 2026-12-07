@@ -16,7 +16,8 @@ internal sealed record ShotFile(CardFile File, string Head, string Tail, string 
 /// <param name="Day">The shooting day it is filed under.</param>
 /// <param name="Capture">What the picture itself says about its taking; null for video, sound and pictures that do not say.</param>
 /// <param name="DayOnCameraClock">The shooting day going by the camera's clock as it was; differs from Day only when that clock was corrected.</param>
-internal sealed record Shot(IReadOnlyList<ShotFile> Files, DateOnly Day, Capture? Capture, DateOnly DayOnCameraClock)
+/// <param name="Camera">The camera model the shot names: inside the picture or, for a clip, in the XML file beside it. Null when it names none.</param>
+internal sealed record Shot(IReadOnlyList<ShotFile> Files, DateOnly Day, Capture? Capture, DateOnly DayOnCameraClock, string? Camera)
 {
     /// <summary>The name its files share, such as IMG_0001: what they are called before any extension or sidecar ending.</summary>
     public string Frame => Files[0].Head;
@@ -43,9 +44,9 @@ internal sealed record CardContents(
     public int FileCount => Shots.Sum(s => s.Files.Count);
     public long ByteCount => Shots.Sum(s => s.Files.Sum(f => f.File.Length));
 
-    /// <summary>The camera models that the card's pictures name, the one with the most shots first.</summary>
+    /// <summary>The camera models that the card's pictures and clips name, the one with the most shots first.</summary>
     public IReadOnlyList<string> Cameras => Shots
-        .Select(s => s.Capture?.Camera)
+        .Select(s => s.Camera)
         .OfType<string>()
         .GroupBy(camera => camera)
         .OrderByDescending(shots => shots.Count())
@@ -179,8 +180,13 @@ internal sealed class CardScanner
 
         // The camera's clock dates the files it writes as well, so a correction goes for either time.
         var taken = capture?.Taken ?? media.Min(f => f.File.Modified);
+        var camera = capture?.Camera ?? files
+            .Where(f => !f.IsMedia && f.Extension.Equals(".xml", StringComparison.OrdinalIgnoreCase))
+            .Select(f => ClipSidecar.ReadCamera(f.File.FullPath))
+            .FirstOrDefault(named => named is not null);
         return new Shot(
-            files, DateOnly.FromDateTime(taken + _clockCorrection - _dayStarts), capture, DateOnly.FromDateTime(taken - _dayStarts));
+            files, DateOnly.FromDateTime(taken + _clockCorrection - _dayStarts), capture, DateOnly.FromDateTime(taken - _dayStarts),
+            camera);
     }
 
     private CardFile ToCardFile(FileInfo file) =>

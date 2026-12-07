@@ -21,7 +21,8 @@ not safely in the archive and why.
 
 The `Found` line names the camera model recorded in the card's pictures, since two Canon cards are
 both called `EOS_DIGITAL`. A card with pictures from several cameras names each, the one with the
-most pictures first, and a card whose files do not name a camera gets no such ending.
+most pictures first, and a card whose files do not name a camera gets no such ending. For a clip,
+the model comes from the XML file a Sony writes beside it (`C0001M01.XML`).
 
 ## Using it
 
