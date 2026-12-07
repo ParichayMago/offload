@@ -77,6 +77,7 @@ internal static class Report
         WriteDays(output, results);
         WriteFoundInside(output, results);
         WriteRenamed(output, results);
+        WriteSecondCopies(output, results);
         WriteRedated(output, redated);
         if (stopped is null)
             WriteLeftBehind(output, card.LeftBehind);
@@ -301,6 +302,31 @@ internal static class Report
         public long? Number { get; }
         public (DateOnly, string, int, string, string, string) Series { get; }
         public string Folder { get; }
+    }
+
+    /// <summary>
+    /// Names the files of a card with a corrected clock that an earlier run without the correction
+    /// left under another day, since those are in the archive twice now and only the owner can delete one.
+    /// </summary>
+    private static void WriteSecondCopies(TextWriter output, IReadOnlyList<FileResult> results)
+    {
+        var twice = results.Where(r => r.SecondCopy is not null && r.ArchivePath is not null).ToList();
+        if (twice.Count == 0)
+            return;
+
+        var one = twice.Count == 1;
+        output.WriteLine();
+        output.WriteLine(
+            "Filed by the corrected clock, but also still in the folder of the day the camera's own clock gave " +
+            $"({Files(twice.Count)}):");
+        WriteList(output, twice
+            .Select(r =>
+                $"{r.SecondCopy} is a second copy of " +
+                Path.Combine(r.Inside is null ? r.Folder : Path.Combine(r.Folder, r.Inside), Path.GetFileName(r.ArchivePath!)))
+            .ToList());
+        output.WriteLine(
+            $"An earlier run without this --clock put {(one ? "it" : "them")} there. offload never deletes from the archive; " +
+            $"delete the second {(one ? "copy" : "copies")} yourself.");
     }
 
     private static void WriteRedated(TextWriter output, IReadOnlyList<string> redated)

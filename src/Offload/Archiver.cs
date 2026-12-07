@@ -25,6 +25,12 @@ internal sealed record FileResult(ShotFile Source, DateOnly Day, string Folder, 
     /// relative to the day's folder. Null for a file in the day's folder itself.
     /// </summary>
     public string? Inside { get; init; }
+
+    /// <summary>
+    /// For a file of a card whose clock is corrected: a copy of it that is still where an earlier run
+    /// without the correction filed it, relative to the archive folder. Null when there is none.
+    /// </summary>
+    public string? SecondCopy { get; init; }
 }
 
 internal enum Suspicion
@@ -293,6 +299,49 @@ internal sealed class Archiver
             Warn(new ArchiveWarning(
                 Path.GetRelativePath(_archiveRoot, suspect.ArchivePath), suspect.Suspicion,
                 cardCopy is null ? null : Path.GetRelativePath(dayFolder, cardCopy), suspect.Reason));
+        }
+
+        if (shot.DayOnCameraClock != shot.Day)
+            FindCopiesUnderUncorrectedDay(shot, results, cardHashes, checksums, cancel);
+    }
+
+    /// <summary>
+    /// A card whose clock is corrected may have been run before without the correction, which filed
+    /// some of its pictures under another day. Nothing in the archive is ever deleted or moved, so those
+    /// copies are still there. Each one found, by its name and proven by reading it, is noted with the
+    /// file's result, so that the report can say which files are now in the archive twice.
+    /// </summary>
+    private void FindCopiesUnderUncorrectedDay(
+        Shot shot, List<FileResult> results, Dictionary<ShotFile, byte[]> cardHashes, ChecksumList checksums,
+        CancellationToken cancel)
+    {
+        foreach (var folderName in _dayFolders.Existing(shot.DayOnCameraClock))
+        {
+            var folder = Path.Combine(_archiveRoot, folderName);
+            for (var i = 0; i < results.Count; i++)
+            {
+                var (result, file) = (results[i], results[i].Source);
+                if (result.ArchivePath is null || result.SecondCopy is not null)
+                    continue;
+
+                var onCard = cardHashes.GetValueOrDefault(file) ?? checksums.Find(Path.GetFileName(result.ArchivePath));
+                if (onCard is null)
+                    continue;
+
+                try
+                {
+                    // Under its own name, or under IMG_0001-2 if that name was taken there.
+                    var copy = Directory
+                        .EnumerateFiles(folder, file.Head + "*" + file.Tail + file.Extension)
+                        .FirstOrDefault(path => new FileInfo(path).Length == file.File.Length && Same(HashArchived(path, cancel), onCard));
+                    if (copy is not null)
+                        results[i] = result with { SecondCopy = Path.GetRelativePath(_archiveRoot, copy) };
+                }
+                catch (Exception e) when (IsFileTrouble(e))
+                {
+                    // The card's file is safely in the archive either way; only the note about a second copy is lost.
+                }
+            }
         }
     }
 

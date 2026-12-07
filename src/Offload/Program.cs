@@ -96,7 +96,11 @@ internal static class Program
             return CouldNotStart;
         }
 
-        output.WriteLine($"Card     {options.Card}");
+        output.WriteLine(
+            $"Card     {options.Card}" +
+            (options.ClockCorrection == TimeSpan.Zero
+                ? ""
+                : $" (camera clock corrected by {Options.ClockCorrectionText(options.ClockCorrection)})"));
         output.WriteLine(
             $"Archive  {options.Archive}" +
             (dayStarts == TimeSpan.Zero ? "" : $" (shooting days start at {ArchiveSettings.TimeOfDay(dayStarts)})"));
@@ -107,7 +111,7 @@ internal static class Program
         {
             var card = CardScanner.Scan(
                 options.Card, dayStarts,
-                seen => status.Show(() => $"Reading the card: {Report.Files(seen)}"), cancel);
+                seen => status.Show(() => $"Reading the card: {Report.Files(seen)}"), cancel, options.ClockCorrection);
             status.Clear();
 
             if (card.FileCount == 0 && card.UnreadableFolders.Count == 0)
@@ -233,7 +237,8 @@ internal static class Program
                 problem +=
                     " The card goes first and the archive second:\n" +
                     $"  offload {Quoted(options.Archive)} {Quoted(options.Card)}" +
-                    (options.DayStarts is { } asked ? $" --day-starts {ArchiveSettings.TimeOfDay(asked)}" : "");
+                    (options.DayStarts is { } asked ? $" --day-starts {ArchiveSettings.TimeOfDay(asked)}" : "") +
+                    ClockOption(options);
             return problem;
         }
 
@@ -281,7 +286,7 @@ internal static class Program
         // time they were made with. Guessing midnight would copy its after-midnight pictures a second time.
         if (options.DayStarts is null && usedBefore)
         {
-            var command = $"offload {Quoted(options.Card)} {Quoted(options.Archive)} --day-starts";
+            var command = $"offload {Quoted(options.Card)} {Quoted(options.Archive)}{ClockOption(options)} --day-starts";
             return
                 "Stopped before copying anything. This archive already has day folders, but the time its shooting " +
                 "days start at is not on record yet.\n" +
@@ -310,6 +315,10 @@ internal static class Program
             ? "it is inside a DCIM folder"
             : null;
     }
+
+    /// <summary>The clock correction of this run, as it goes into a command suggested to the user.</summary>
+    private static string ClockOption(Options options) =>
+        options.ClockCorrection == TimeSpan.Zero ? "" : $" --clock {Options.ClockCorrectionText(options.ClockCorrection)}";
 
     private static string Quoted(string path) => path.Any(char.IsWhiteSpace) ? $"\"{path}\"" : path;
 

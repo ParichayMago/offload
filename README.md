@@ -22,7 +22,7 @@ not safely in the archive and why.
 ## Using it
 
 ```
-offload <card> <archive> [--day-starts HH:MM]
+offload <card> <archive> [--day-starts HH:MM] [--clock +H:MM]
 ```
 
 - `<card>` is the card as it appears on your computer (or any folder to copy from).
@@ -34,6 +34,8 @@ offload <card> <archive> [--day-starts HH:MM]
   midnight at a reception stay in the wedding day's folder. Give it the first time you copy into an
   archive. The archive remembers it in `offload-settings.txt`, and every later run uses that time
   without being told. A new archive first used without the option changes days at midnight.
+- `--clock +1:00` is for a card whose camera had its clock set wrong: it says how far off the clock
+  was, and the card's pictures are filed by the real time. See "A camera whose clock was wrong".
 
 Run it once per card, into the same archive. Running it again on a card you have already copied is
 safe and useful: nothing is copied twice, and every file is compared with the archive again. The
@@ -109,6 +111,42 @@ day-starts 04:00
   running an old card again afterwards can copy its after-midnight pictures into a second folder.
 - An archive that already has day folders but no settings file (one filled by an early version of
   offload) asks for `--day-starts` once, and remembers it from then on.
+
+## A camera whose clock was wrong
+
+When one body's clock was off, its pictures from around the change of day land in a different day
+folder than the other body's pictures of the same moments. `--clock` says what to add to that
+camera's times to get the real time, and the day is worked out from the result:
+
+```
+offload /media/dee/EOS_DIGITAL ~/Photos --clock +1:00    the clock was an hour slow
+offload /media/dee/EOS_DIGITAL ~/Photos --clock -0:20    the clock was twenty minutes fast
+```
+
+- The `+` or `-` is required, so that the direction is always stated.
+- It applies to this run's card only and is not remembered: give it on every run of that card, and
+  leave it off for the other cards. A run of the same card without it files the pictures by the
+  camera's own clock again, in the other day's folder.
+- It applies to the capture time inside a picture and to the file dates used for video and sound,
+  since the same clock set both.
+- Only the choice of day folder changes. The pictures, the times recorded inside them and their file
+  dates are copied as they are on the card.
+
+If the card was already run without the correction, the pictures that now belong to another day are
+copied into that day's folder and proven there. The earlier copies stay where they are, because
+offload never deletes or moves anything in the archive, and each is named until you have deleted it:
+
+```
+Filed by the corrected clock, but also still in the folder of the day the camera's own clock gave (4 files):
+  2026-09-05/IMG_0117-2.CR2 is a second copy of 2026-09-06/IMG_0117.CR2
+  2026-09-05/IMG_0117-2.JPG is a second copy of 2026-09-06/IMG_0117.JPG
+  2026-09-05/IMG_0118-2.CR2 is a second copy of 2026-09-06/IMG_0118.CR2
+  2026-09-05/IMG_0118-2.JPG is a second copy of 2026-09-06/IMG_0118.JPG
+An earlier run without this --clock put them there. offload never deletes from the archive; delete the second copies yourself.
+```
+
+A second copy is found when it is directly in that day's folder under the picture's name, with or
+without a `-2`, and has the same contents.
 
 ## When the archive is not as it was left
 

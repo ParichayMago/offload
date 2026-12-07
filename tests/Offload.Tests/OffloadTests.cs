@@ -162,6 +162,104 @@ public sealed class OffloadTests : IDisposable
     }
 
     [Fact]
+    public void A_clock_correction_files_pictures_and_clips_by_the_real_time()
+    {
+        var evening = new DateTime(2026, 6, 13, 22, 50, 0);
+        var lateEvening = new DateTime(2026, 6, 13, 23, 23, 0);
+        _box.OnCard("DCIM/IMG_0001.JPG", Sunday, Sandbox.JpegTakenAt(evening));
+        _box.OnCard("DCIM/IMG_0002.CR2", Sunday, Sandbox.RawTakenAt(lateEvening));
+        _box.OnCard("DCIM/IMG_0002.JPG", Sunday, Sandbox.JpegTakenAt(lateEvening));
+        _box.OnCard("DCIM/MVI_0003.MP4", lateEvening);
+
+        var (exitCode, output) = _box.Offload("--clock", "+1:00");
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains($"Card     {_box.Card} (camera clock corrected by +1:00)", output);
+        Assert.Contains("from 2 shooting days", output);
+        Assert.DoesNotContain("second cop", output);
+        Assert.Equal(
+            new[] { "2026-06-13/IMG_0001.JPG", "2026-06-14/IMG_0002.CR2", "2026-06-14/IMG_0002.JPG", "2026-06-14/MVI_0003.MP4" },
+            _box.ArchiveListing());
+        Assert.Equal(lateEvening, File.GetLastWriteTime(_box.InArchive("2026-06-14", "MVI_0003.MP4")));
+    }
+
+    [Theory]
+    [InlineData("-0:40", "04:00", "2026-06-13")] // 04:20 on a clock forty minutes fast was 03:40, still the evening before
+    [InlineData("+0:00", "04:00", "2026-06-14")]
+    [InlineData("-05:00", "00:00", "2026-06-13")]
+    public void A_clock_correction_works_in_either_direction_and_with_the_start_of_day(string correction, string dayStarts, string folder)
+    {
+        _box.OnCard("DCIM/IMG_0001.JPG", Sunday, Sandbox.JpegTakenAt(new DateTime(2026, 6, 14, 4, 20, 0)));
+
+        var (exitCode, _) = _box.Offload("--clock", correction, "--day-starts", dayStarts);
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal(new[] { $"{folder}/IMG_0001.JPG" }, _box.ArchiveListing());
+    }
+
+    [Fact]
+    public void Pictures_an_earlier_run_filed_by_the_uncorrected_clock_are_named_as_second_copies()
+    {
+        var evening = new DateTime(2026, 6, 13, 22, 50, 0);
+        var lateEvening = new DateTime(2026, 6, 13, 23, 23, 0);
+        Sandbox.Put(_box.InArchive("2026-06-13", "IMG_0002.JPG"), Saturday, new byte[] { 1, 2, 3 });
+        _box.OnCard("DCIM/IMG_0001.JPG", Sunday, Sandbox.JpegTakenAt(evening));
+        var raw = _box.OnCard("DCIM/IMG_0002.CR2", Sunday, Sandbox.RawTakenAt(lateEvening));
+        var jpeg = _box.OnCard("DCIM/IMG_0002.JPG", Sunday, Sandbox.JpegTakenAt(lateEvening));
+        _box.Offload("--day-starts", "00:00");
+
+        var (exitCode, output) = _box.Offload("--clock", "+1:00");
+        var (_, laterOutput) = _box.Offload("--clock", "+1:00");
+
+        var secondCopies = string.Join(Environment.NewLine, new[]
+        {
+            "Filed by the corrected clock, but also still in the folder of the day the camera's own clock gave (2 files):",
+            $"  {Path.Combine("2026-06-13", "IMG_0002-2.CR2")} is a second copy of {Path.Combine("2026-06-14", "IMG_0002.CR2")}",
+            $"  {Path.Combine("2026-06-13", "IMG_0002-2.JPG")} is a second copy of {Path.Combine("2026-06-14", "IMG_0002.JPG")}",
+            "An earlier run without this --clock put them there. offload never deletes from the archive; delete the second copies yourself.",
+            "",
+            "SAFE TO FORMAT. All 3 files are in the archive",
+        });
+        Assert.Equal(0, exitCode);
+        Assert.Contains("  2026-06-13    1 file   1 already in the archive", output);
+        Assert.Contains("  2026-06-14   2 files   2 copied", output);
+        Assert.Contains(secondCopies, output);
+        Assert.Contains("  2026-06-14   2 files   2 already in the archive", laterOutput);
+        Assert.Contains(secondCopies, laterOutput);
+        Assert.Equal(raw, File.ReadAllBytes(_box.InArchive("2026-06-14", "IMG_0002.CR2")));
+        Assert.Equal(jpeg, File.ReadAllBytes(_box.InArchive("2026-06-14", "IMG_0002.JPG")));
+        Assert.Equal(raw, File.ReadAllBytes(_box.InArchive("2026-06-13", "IMG_0002-2.CR2")));
+
+        File.Delete(_box.InArchive("2026-06-13", "IMG_0002-2.CR2"));
+        File.Delete(_box.InArchive("2026-06-13", "IMG_0002-2.JPG"));
+        var (exitCodeOnceTidied, outputOnceTidied) = _box.Offload("--clock", "+1:00");
+
+        Assert.Equal(0, exitCodeOnceTidied);
+        Assert.DoesNotContain("second cop", outputOnceTidied);
+        Assert.DoesNotContain("CHECK YOUR ARCHIVE", outputOnceTidied);
+        Assert.Equal(
+            new[] { "2026-06-13/IMG_0001.JPG", "2026-06-13/IMG_0002.JPG", "2026-06-14/IMG_0002.CR2", "2026-06-14/IMG_0002.JPG" },
+            _box.ArchiveListing());
+    }
+
+    [Theory]
+    [InlineData("1:00")]
+    [InlineData("+1")]
+    [InlineData("+24:00")]
+    [InlineData("an hour")]
+    public void A_clock_correction_without_a_direction_or_a_time_is_refused(string correction)
+    {
+        _box.OnCard("DCIM/IMG_0001.JPG", Saturday);
+
+        var (exitCode, output) = _box.Offload("--clock", correction);
+
+        Assert.Equal(2, exitCode);
+        Assert.Contains("--clock needs how far the camera's clock was off, with a + or - in front", output);
+        Assert.Contains("offload --help", output);
+        Assert.Empty(_box.ArchiveListing());
+    }
+
+    [Fact]
     public void Running_again_copies_nothing_and_still_checks_everything()
     {
         _box.OnCard("DCIM/IMG_0001.CR3", Saturday);
@@ -1832,6 +1930,7 @@ public sealed class OffloadTests : IDisposable
     [InlineData]
     [InlineData("only-one-folder")]
     [InlineData("a", "b", "--day-starts", "teatime")]
+    [InlineData("a", "b", "--clock")]
     [InlineData("a", "b", "--fast")]
     public void Explains_itself_when_the_command_is_wrong(params string[] args)
     {

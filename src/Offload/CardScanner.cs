@@ -13,8 +13,10 @@ internal sealed record ShotFile(CardFile File, string Head, string Tail, string 
 }
 
 /// <summary>Everything the camera wrote for one press of the shutter: raw, JPEG, and any sidecar files.</summary>
+/// <param name="Day">The shooting day it is filed under.</param>
 /// <param name="Capture">What the picture itself says about its taking; null for video, sound and pictures that do not say.</param>
-internal sealed record Shot(IReadOnlyList<ShotFile> Files, DateOnly Day, Capture? Capture)
+/// <param name="DayOnCameraClock">The shooting day going by the camera's clock as it was; differs from Day only when that clock was corrected.</param>
+internal sealed record Shot(IReadOnlyList<ShotFile> Files, DateOnly Day, Capture? Capture, DateOnly DayOnCameraClock)
 {
     /// <summary>The name its files share, such as IMG_0001: what they are called before any extension or sidecar ending.</summary>
     public string Frame => Files[0].Head;
@@ -49,6 +51,7 @@ internal sealed class CardScanner
 {
     private readonly string _root;
     private readonly TimeSpan _dayStarts;
+    private readonly TimeSpan _clockCorrection;
     private readonly Action<int>? _progress;
     private readonly CancellationToken _cancel;
 
@@ -58,20 +61,23 @@ internal sealed class CardScanner
     private readonly List<UnreadableFolder> _unreadable = new();
     private int _filesSeen;
 
-    private CardScanner(string root, TimeSpan dayStarts, Action<int>? progress, CancellationToken cancel)
+    private CardScanner(string root, TimeSpan dayStarts, TimeSpan clockCorrection, Action<int>? progress, CancellationToken cancel)
     {
         _root = root;
         _dayStarts = dayStarts;
+        _clockCorrection = clockCorrection;
         _progress = progress;
         _cancel = cancel;
     }
 
     /// <param name="dayStarts">Time of day at which a new shooting day begins; shots before it count towards the previous day.</param>
     /// <param name="progress">Called with the number of files looked at so far.</param>
+    /// <param name="clockCorrection">What to add to the camera's times to get the real time, when its clock was off.</param>
     public static CardContents Scan(
-        string root, TimeSpan dayStarts, Action<int>? progress = null, CancellationToken cancel = default)
+        string root, TimeSpan dayStarts, Action<int>? progress = null, CancellationToken cancel = default,
+        TimeSpan clockCorrection = default)
     {
-        var scanner = new CardScanner(Path.GetFullPath(root), dayStarts, progress, cancel);
+        var scanner = new CardScanner(Path.GetFullPath(root), dayStarts, clockCorrection, progress, cancel);
         scanner.Visit(new DirectoryInfo(scanner._root));
         return new CardContents(
             scanner._root, scanner._shots, scanner._cameraIndexFiles, scanner._leftBehind, scanner._unreadable);
@@ -148,8 +154,11 @@ internal sealed class CardScanner
             .Where(f => FileKinds.MayHoldCaptureTime(f.Extension))
             .Select(f => Capture.Read(f.File.FullPath))
             .FirstOrDefault(c => c is not null);
+
+        // The camera's clock dates the files it writes as well, so a correction goes for either time.
         var taken = capture?.Taken ?? media.Min(f => f.File.Modified);
-        return new Shot(files, DateOnly.FromDateTime(taken - _dayStarts), capture);
+        return new Shot(
+            files, DateOnly.FromDateTime(taken + _clockCorrection - _dayStarts), capture, DateOnly.FromDateTime(taken - _dayStarts));
     }
 
     private CardFile ToCardFile(FileInfo file) =>
