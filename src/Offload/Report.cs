@@ -19,13 +19,16 @@ internal static class Report
     };
 
     /// <summary>Prints what happened and the verdict.</summary>
+    /// <param name="cardLostAt">The file the copy had reached when the card went away, if it did.</param>
     /// <returns>True when every file is proven to be in the archive.</returns>
     public static bool Write(
-        TextWriter output, CardContents card, IReadOnlyList<FileResult> results, IReadOnlyList<ArchiveWarning> warnings)
+        TextWriter output, CardContents card, IReadOnlyList<FileResult> results, IReadOnlyList<ArchiveWarning> warnings,
+        CardFile? cardLostAt)
     {
         WriteDays(output, results);
         WriteRenamed(output, results);
-        WriteLeftBehind(output, card.LeftBehind);
+        if (cardLostAt is null)
+            WriteLeftBehind(output, card.LeftBehind);
         WriteWarnings(output, warnings);
 
         var problems = results
@@ -34,10 +37,19 @@ internal static class Report
             .Concat(card.UnreadableFolders.Select(f => $"{f.RelativePath}: this folder could not be opened: {f.Reason}"))
             .ToList();
 
+        var secured = results.Count(r => r.Outcome != Outcome.Failed);
+
+        if (cardLostAt is not null)
+        {
+            if (results.Count > 0 || warnings.Count > 0)
+                output.WriteLine();
+            WriteCardGone(output, card, cardLostAt, secured, problems);
+            return false;
+        }
+
         output.WriteLine();
         if (problems.Count > 0)
         {
-            var secured = results.Count(r => r.Outcome != Outcome.Failed);
             output.WriteLine($"DO NOT FORMAT THIS CARD. {(problems.Count == 1 ? "1 item is" : $"{Count(problems.Count)} items are")} not safely in the archive:");
             WriteList(output, problems);
             output.WriteLine(
@@ -54,6 +66,37 @@ internal static class Report
               $"{(card.LeftBehind.Count == 1 ? "was" : "were")} not copied. " +
               $"{(one ? "The 1 other file" : $"All {Count(results.Count)} other files")} {proof}");
         return true;
+    }
+
+    /// <param name="secured">How many files were proven to be in the archive before the card went.</param>
+    /// <param name="earlierProblems">What went wrong while the card was still there.</param>
+    private static void WriteCardGone(
+        TextWriter output, CardContents card, CardFile lostAt, int secured, IReadOnlyList<string> earlierProblems)
+    {
+        var total = card.FileCount;
+        var toDo = total - secured;
+
+        output.WriteLine("Stopped: the card is gone. DO NOT FORMAT THIS CARD.");
+        output.WriteLine(
+            $"{card.Root} could no longer be read when the copy reached {lostAt.RelativePath}. " +
+            "The card or its reader has probably come unplugged.");
+        output.WriteLine(secured == 0
+            ? "The copy had not got through any of the card's files yet: " +
+              $"{(total == 1 ? "its 1 file is" : $"all {Count(total)} are")} still to do."
+            : $"The copy got through {Count(secured)} of the card's {Files(total)}: " +
+              $"{(secured == 1 ? "it is" : "they are")} in the archive and verified. " +
+              $"The other {Count(toDo)} {(toDo == 1 ? "is" : "are")} still to do.");
+
+        if (earlierProblems.Count > 0)
+        {
+            output.WriteLine(
+                $"Before the card went, {(earlierProblems.Count == 1 ? "1 item" : $"{Count(earlierProblems.Count)} items")} " +
+                "could not be copied:");
+            WriteList(output, earlierProblems);
+        }
+
+        output.WriteLine(
+            "Put the card back in and run the same command again to carry on; files already in the archive are not copied twice.");
     }
 
     private static void WriteDays(TextWriter output, IReadOnlyList<FileResult> results)

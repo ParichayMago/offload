@@ -130,12 +130,10 @@ internal static class Program
             var archiver = new Archiver(options.Archive, dayFolders, (name, done) => status.Show(() =>
                 $"{(total == 0 ? 100 : done * 100 / total),3}%  {Report.Size(done)} of {Report.Size(total)}  {name}"));
 
-            var results = new List<FileResult>();
-            foreach (var shot in card.Shots)
-                results.AddRange(archiver.Archive(shot, cancel));
+            var results = archiver.Archive(card, cancel);
             status.Clear();
 
-            return Report.Write(output, card, results, archiver.Warnings) ? Safe : NotSafe;
+            return Report.Write(output, card, results, archiver.Warnings, archiver.CardLostAt) ? Safe : NotSafe;
         }
         catch (OperationCanceledException)
         {

@@ -77,6 +77,34 @@ internal sealed class Archiver
     public IReadOnlyList<ArchiveWarning> Warnings =>
         _warnings.Values.OrderBy(w => w.ArchivePath, StringComparer.OrdinalIgnoreCase).ToList();
 
+    /// <summary>The file the copy had reached when the card went away, if it did.</summary>
+    public CardFile? CardLostAt { get; private set; }
+
+    /// <summary>
+    /// Archives every shot on the card, in order. When a file fails and the card turns out to be gone,
+    /// the run stops there, because every file after it would fail the same way.
+    /// </summary>
+    public IReadOnlyList<FileResult> Archive(CardContents card, CancellationToken cancel = default)
+    {
+        var results = new List<FileResult>();
+        foreach (var shot in card.Shots)
+        {
+            var ofShot = Archive(shot, cancel);
+            var failed = ofShot.FirstOrDefault(r => r.Outcome == Outcome.Failed);
+            if (failed is not null && card.IsGone())
+            {
+                // What failed in this shot failed for want of the card, so it counts as not reached.
+                CardLostAt = failed.File;
+                results.AddRange(ofShot.Where(r => r.Outcome != Outcome.Failed));
+                break;
+            }
+
+            results.AddRange(ofShot);
+        }
+
+        return results;
+    }
+
     public IReadOnlyList<FileResult> Archive(Shot shot, CancellationToken cancel = default)
     {
         var folderName = _dayFolders.NameFor(shot.Day);

@@ -41,6 +41,24 @@ same goes after an interruption (Ctrl+C, a pulled cable): run the same command a
 
 The card is only ever read. No picture in the archive is ever overwritten or deleted.
 
+## When the card disappears part-way
+
+A failing file does not normally stop the run: the rest of the card is still copied. A card that is
+pulled out, or whose reader comes unplugged, is different, because nothing after that point can be
+read. The copy stops at the first file it cannot get and says how far it got:
+
+```
+  2026-06-13   240 files   240 copied
+
+Stopped: the card is gone. DO NOT FORMAT THIS CARD.
+/media/dee/EOS_DIGITAL could no longer be read when the copy reached DCIM/100CANON/IMG_0241.CR3. The card or its reader has probably come unplugged.
+The copy got through 240 of the card's 700 files: they are in the archive and verified. The other 460 are still to do.
+Put the card back in and run the same command again to carry on; files already in the archive are not copied twice.
+```
+
+The card counts as gone when the folders its pictures were found in are no longer there. Anything
+that failed while the card was still in place is listed as well.
+
 ## The start of the day belongs to the archive
 
 A card copied with one start of day and run again with another would land in two day folders, so
@@ -132,7 +150,7 @@ Each proven file's checksum is added to `checksums.sha256` in its day folder.
 | Code | Meaning |
 | --- | --- |
 | 0 | Safe to format |
-| 1 | Not safe: at least one file is not proven to be in the archive |
+| 1 | Not safe: at least one file is not proven to be in the archive, or the card disappeared part-way |
 | 2 | Did not start: wrong arguments, missing folder, the archive is a camera card, a start of day that differs from the archive's, archive drive too full, or no pictures found |
 | 130 | Stopped with Ctrl+C |
 

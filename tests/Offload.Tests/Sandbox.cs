@@ -74,6 +74,22 @@ internal sealed class Sandbox : IDisposable
         Directory.CreateDirectory(Card);
     }
 
+    /// <summary>Takes the card out of the reader while it is in use.</summary>
+    /// <param name="leavingItsFolder">Some systems keep the folder a card appears under, empty, when the card goes.</param>
+    public void PullCard(bool leavingItsFolder = false)
+    {
+        Directory.Move(Card, Card + "-pulled");
+        if (leavingItsFolder)
+            Directory.CreateDirectory(Card);
+    }
+
+    public void PutCardBack()
+    {
+        if (Directory.Exists(Card))
+            Directory.Delete(Card);
+        Directory.Move(Card + "-pulled", Card);
+    }
+
     public (int ExitCode, string Output) Offload(params string[] extraArgs)
     {
         var output = new StringWriter();

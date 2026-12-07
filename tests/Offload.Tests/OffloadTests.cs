@@ -709,9 +709,9 @@ public sealed class OffloadTests : IDisposable
             },
         };
 
-        var results = card.Shots.SelectMany(shot => archiver.Archive(shot)).ToList();
+        var results = archiver.Archive(card);
         var output = new StringWriter();
-        var safe = Report.Write(output, card, results, archiver.Warnings);
+        var safe = Report.Write(output, card, results, archiver.Warnings, archiver.CardLostAt);
 
         Assert.False(safe);
         Assert.Equal(new[] { Outcome.Copied, Outcome.Failed }, results.Select(r => r.Outcome));
@@ -777,6 +777,111 @@ public sealed class OffloadTests : IDisposable
         Assert.Equal(130, exitCode);
         Assert.Contains("DO NOT FORMAT THIS CARD", output.ToString());
         Assert.Empty(_box.ArchiveListing());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_card_pulled_out_part_way_stops_the_copy_and_says_how_far_it_got(bool leavingItsFolder)
+    {
+        for (var n = 1; n <= 6; n++)
+            _box.OnCard($"DCIM/IMG_000{n}.CR3", Saturday);
+        var card = CardScanner.Scan(_box.Card, TimeSpan.Zero);
+        var archiver = new Archiver(_box.Archive)
+        {
+            BeforeReadBack = partial =>
+            {
+                if (partial.Contains("IMG_0002"))
+                    _box.PullCard(leavingItsFolder);
+            },
+        };
+
+        var results = archiver.Archive(card);
+        var output = new StringWriter();
+        var safe = Report.Write(output, card, results, archiver.Warnings, archiver.CardLostAt);
+
+        Assert.False(safe);
+        Assert.Equal(
+            string.Join(Environment.NewLine,
+                "  2026-06-13   2 files   2 copied",
+                "",
+                "Stopped: the card is gone. DO NOT FORMAT THIS CARD.",
+                $"{_box.Card} could no longer be read when the copy reached {Path.Combine("DCIM", "IMG_0003.CR3")}. " +
+                "The card or its reader has probably come unplugged.",
+                "The copy got through 2 of the card's 6 files: they are in the archive and verified. The other 4 are still to do.",
+                "Put the card back in and run the same command again to carry on; files already in the archive are not copied twice.",
+                ""),
+            output.ToString());
+        Assert.Equal(new[] { "2026-06-13/IMG_0001.CR3", "2026-06-13/IMG_0002.CR3" }, _box.ArchiveListing());
+
+        _box.PutCardBack();
+        var (exitCode, secondOutput) = _box.Offload("--day-starts", "00:00");
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("6 files   4 copied, 2 already in the archive", secondOutput);
+        Assert.Contains("SAFE TO FORMAT. All 6 files are in the archive", secondOutput);
+    }
+
+    [Fact]
+    public void A_card_pulled_out_before_the_first_file_is_done_is_reported_the_same_way()
+    {
+        _box.OnCard("DCIM/IMG_0001.CR3", Saturday);
+        _box.OnCard("DCIM/IMG_0002.CR3", Saturday);
+        var card = CardScanner.Scan(_box.Card, TimeSpan.Zero);
+        var archiver = new Archiver(_box.Archive);
+        _box.PullCard();
+
+        var results = archiver.Archive(card);
+        var output = new StringWriter();
+        var safe = Report.Write(output, card, results, archiver.Warnings, archiver.CardLostAt);
+
+        Assert.False(safe);
+        Assert.Empty(results);
+        Assert.StartsWith("Stopped: the card is gone. DO NOT FORMAT THIS CARD.", output.ToString());
+        Assert.Contains($"when the copy reached {Path.Combine("DCIM", "IMG_0001.CR3")}.", output.ToString());
+        Assert.Contains("The copy had not got through any of the card's files yet: all 2 are still to do.", output.ToString());
+        Assert.DoesNotContain("IMG_0002", output.ToString());
+        Assert.Empty(_box.ArchiveListing());
+    }
+
+    [Fact]
+    public void What_went_wrong_before_the_card_was_pulled_out_is_still_named()
+    {
+        _box.OnCard("DCIM/IMG_0001.CR3", Saturday);
+        _box.OnCard("DCIM/IMG_0002.CR3", Saturday);
+        _box.OnCard("DCIM/IMG_0003.CR3", Saturday);
+        _box.OnCard("DCIM/IMG_0003.JPG", Saturday);
+        _box.OnCard("DCIM/IMG_0004.CR3", Saturday);
+        var card = CardScanner.Scan(_box.Card, TimeSpan.Zero);
+        var archiver = new Archiver(_box.Archive)
+        {
+            BeforeReadBack = partial =>
+            {
+                if (partial.Contains("IMG_0001"))
+                    File.AppendAllText(partial, "damage");
+                if (partial.Contains("IMG_0003.CR3"))
+                    _box.PullCard();
+            },
+        };
+
+        var results = archiver.Archive(card);
+        var output = new StringWriter();
+        var safe = Report.Write(output, card, results, archiver.Warnings, archiver.CardLostAt);
+
+        Assert.False(safe);
+        Assert.Equal(new[] { Outcome.Failed, Outcome.Copied, Outcome.Copied }, results.Select(r => r.Outcome));
+        Assert.Contains("  2026-06-13   3 files   2 copied, 1 FAILED", output.ToString());
+        Assert.Contains($"when the copy reached {Path.Combine("DCIM", "IMG_0003.JPG")}.", output.ToString());
+        Assert.Contains(
+            "The copy got through 2 of the card's 5 files: they are in the archive and verified. The other 3 are still to do." +
+            Environment.NewLine +
+            "Before the card went, 1 item could not be copied:" + Environment.NewLine +
+            $"  {Path.Combine("DCIM", "IMG_0001.CR3")}: the copy in the archive did not match the card when read back" +
+            Environment.NewLine +
+            "Put the card back in",
+            output.ToString());
+        Assert.DoesNotContain("IMG_0004", output.ToString());
+        Assert.Equal(new[] { "2026-06-13/IMG_0002.CR3", "2026-06-13/IMG_0003.CR3" }, _box.ArchiveListing());
     }
 
     [Fact]
