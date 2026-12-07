@@ -39,20 +39,41 @@ internal static class Report
             WriteList(output, stuck.Select(c => $"{c.ArchivePath}: {c.NotRemoved}").ToList());
         }
 
-        if (found.Any(c => !c.PictureIsThere))
-            output.WriteLine("If the card that run was copying has not been run again since, run it again.");
         if (found.Count > 0)
             output.WriteLine();
+    }
+
+    /// <summary>
+    /// Names the files a run that was cut short never finished and that no run has brought in since.
+    /// </summary>
+    /// <param name="stillMissing">Relative to the archive folder.</param>
+    public static void WriteStillMissing(TextWriter output, IReadOnlyList<string> stillMissing, bool afterOtherLines = true)
+    {
+        if (stillMissing.Count == 0)
+            return;
+
+        if (afterOtherLines)
+            output.WriteLine();
+        output.WriteLine(
+            $"{Files(stillMissing.Count)} that a run cut short was copying " +
+            $"{(stillMissing.Count == 1 ? "is" : "are")} still not in the archive:");
+        WriteList(output, stillMissing);
+        output.WriteLine("If the card that run was copying has not been run again since, run it again.");
     }
 
     /// <summary>Prints what happened and the verdict.</summary>
     /// <param name="redated">Archive files whose impossible date was replaced by the card's.</param>
     /// <param name="stopped">Set when the run ended before the last file.</param>
+    /// <param name="stillMissing">See <see cref="WriteStillMissing"/>.</param>
     /// <returns>True when every file is proven to be in the archive.</returns>
     public static bool Write(
         TextWriter output, CardContents card, IReadOnlyList<FileResult> results, IReadOnlyList<ArchiveWarning> warnings,
-        IReadOnlyList<string> redated, EarlyStop? stopped)
+        IReadOnlyList<string> redated, EarlyStop? stopped, IReadOnlyList<string>? stillMissing = null)
     {
+        stillMissing ??= Array.Empty<string>();
+        var somethingAbove = results.Count > 0 || warnings.Count > 0 || redated.Count > 0
+            || (stopped is null && card.LeftBehind.Count > 0);
+
         WriteDays(output, results);
         WriteFoundInside(output, results);
         WriteRenamed(output, results);
@@ -60,6 +81,7 @@ internal static class Report
         if (stopped is null)
             WriteLeftBehind(output, card.LeftBehind);
         WriteWarnings(output, warnings);
+        WriteStillMissing(output, stillMissing, afterOtherLines: somethingAbove);
 
         var problems = results
             .Where(r => r.Outcome == Outcome.Failed)
@@ -71,7 +93,7 @@ internal static class Report
 
         if (stopped is not null)
         {
-            if (results.Count > 0 || warnings.Count > 0 || redated.Count > 0)
+            if (somethingAbove || stillMissing.Count > 0)
                 output.WriteLine();
             WriteStopped(output, card, stopped, secured, problems);
             return false;

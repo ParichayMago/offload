@@ -63,13 +63,32 @@ internal static class Program
 
         using var turnAtArchive = turn;
 
+        IReadOnlyList<UnfinishedCopy> unfinished = Array.Empty<UnfinishedCopy>();
         if (turn is { LastRunWasCutShort: true })
         {
-            var unfinished = UnfinishedCopies.Clear(options.Archive, out var allClear);
+            unfinished = UnfinishedCopies.Clear(options.Archive, out var allClear);
             Report.WriteUnfinishedCopies(output, unfinished);
             if (!allClear)
                 turn.LeaveUnfinished();
         }
+
+        // Whether the pictures those copies were of are still missing is only said at the end of the
+        // run, because this run may be the one that brings them in.
+        IReadOnlyList<string> StillMissing() => UnfinishedCopies.StillMissing(options.Archive, unfinished);
+
+        var exitCode = Copy(options, output, statusOutput, cancel, turn, StillMissing, out var reported);
+        if (!reported)
+            Report.WriteStillMissing(output, StillMissing());
+        return exitCode;
+    }
+
+    /// <param name="stillMissing">Asked for when the report is written.</param>
+    /// <param name="reported">True when the run got as far as its report, which says what is still missing.</param>
+    private static int Copy(
+        Options options, TextWriter output, TextWriter? statusOutput, CancellationToken cancel, ArchiveTurn? turn,
+        Func<IReadOnlyList<string>> stillMissing, out bool reported)
+    {
+        reported = false;
 
         if (SettleDayStart(options, out var dayStarts, out var rememberDayStart) is { } dayStartProblem)
         {
@@ -164,7 +183,8 @@ internal static class Program
             if (archiver.MayHaveLeftUnfinishedCopy)
                 turn?.LeaveUnfinished();
 
-            var safe = Report.Write(output, card, results, archiver.Warnings, archiver.Redated, archiver.Stopped);
+            reported = true;
+            var safe = Report.Write(output, card, results, archiver.Warnings, archiver.Redated, archiver.Stopped, stillMissing());
             return archiver.Stopped?.Reason == StopReason.Interrupted ? Interrupted : safe ? Safe : NotSafe;
         }
         catch (OperationCanceledException)

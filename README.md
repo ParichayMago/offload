@@ -203,13 +203,21 @@ such a name directly in the day folders, and says so before anything else:
 ```
 Removed 1 unfinished copy that a run cut short had left in the archive (455 KB):
   2026-08-22/IMG_9743.JPG.partial
+```
+
+Running the same card again brings the picture in, and nothing more is said. If the picture is still
+not in its folder when the run ends, as when another card was run, the report says so just above
+the verdict:
+
+```
+1 file that a run cut short was copying is still not in the archive:
+  2026-08-22/IMG_9743.JPG
 If the card that run was copying has not been run again since, run it again.
 ```
 
-The last line appears when the picture itself is not in that folder. Looking through every day
-folder takes a while on a large archive, so it is only done when the run before did not come to an
-end, which `offload.lock` keeps note of, or when nothing is known about it, as on the first run with
-this version.
+Looking through every day folder takes a while on a large archive, so it is only done when the run
+before did not come to an end, which `offload.lock` keeps note of, or when nothing is known about
+it, as on the first run with this version.
 
 ## Exit codes
 

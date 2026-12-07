@@ -4,9 +4,8 @@ namespace Offload;
 /// A copy under its unfinished name, found in a day folder after the run that was making it is gone.
 /// </summary>
 /// <param name="ArchivePath">Relative to the archive folder.</param>
-/// <param name="PictureIsThere">Whether the same folder holds a file under the finished name.</param>
 /// <param name="NotRemoved">Null when it was removed, otherwise why it could not be.</param>
-internal sealed record UnfinishedCopy(string ArchivePath, long Length, bool PictureIsThere, string? NotRemoved);
+internal sealed record UnfinishedCopy(string ArchivePath, long Length, string? NotRemoved);
 
 /// <summary>
 /// Clears away what a run that was killed, or lost power or its archive drive, left half-made in the
@@ -67,14 +66,23 @@ internal static class UnfinishedCopies
                     allClear = false;
                 }
 
-                found.Add(new UnfinishedCopy(
-                    Path.GetRelativePath(archive, file.FullName), length,
-                    File.Exists(file.FullName[..^Archiver.PartialSuffix.Length]), notRemoved));
+                found.Add(new UnfinishedCopy(Path.GetRelativePath(archive, file.FullName), length, notRemoved));
             }
         }
 
         return found;
     }
+
+    /// <summary>
+    /// The files those copies were to become that are not in the archive under their finished names.
+    /// Asked at the end of a run, because the run itself may be what brings them in.
+    /// </summary>
+    /// <returns>Paths relative to the archive folder.</returns>
+    public static IReadOnlyList<string> StillMissing(string archive, IReadOnlyList<UnfinishedCopy> copies) =>
+        copies
+            .Select(copy => copy.ArchivePath[..^Archiver.PartialSuffix.Length])
+            .Where(finished => !File.Exists(Path.Combine(archive, finished)))
+            .ToList();
 
     private static bool IsFileTrouble(Exception e) => e is IOException or UnauthorizedAccessException;
 }

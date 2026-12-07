@@ -1062,13 +1062,72 @@ public sealed class OffloadTests : IDisposable
             string.Join(Environment.NewLine,
                 "Removed 1 unfinished copy that a run cut short had left in the archive (455 KB):",
                 $"  {Path.Combine("2026-06-13", "IMG_9743.JPG.partial")}",
-                "If the card that run was copying has not been run again since, run it again.",
                 "",
                 "Card     "),
             output);
-        Assert.Contains("SAFE TO FORMAT. The 1 file is in the archive", output);
+        Assert.EndsWith(
+            string.Join(Environment.NewLine,
+                "  2026-06-14   1 file   1 already in the archive",
+                "",
+                "1 file that a run cut short was copying is still not in the archive:",
+                $"  {Path.Combine("2026-06-13", "IMG_9743.JPG")}",
+                "If the card that run was copying has not been run again since, run it again.",
+                "",
+                "SAFE TO FORMAT. The 1 file is in the archive, read back from there and matched against the card.",
+                ""),
+            output);
         Assert.Equal(new[] { "2026-06-14/IMG_0001.JPG" }, _box.ArchiveListing());
-        Assert.DoesNotContain("unfinished", laterOutput);
+        Assert.DoesNotContain("cut short", laterOutput);
+    }
+
+    [Fact]
+    public void A_picture_that_arrives_in_the_run_that_removes_its_unfinished_copy_is_not_called_missing()
+    {
+        _box.OnCard("DCIM/IMG_0001.JPG", Sunday);
+        _box.Offload();
+        _box.OnCard("DCIM/IMG_0002.JPG", Sunday);
+        KilledWhileCopying("2026-06-14", "IMG_0002.JPG");
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.StartsWith(
+            string.Join(Environment.NewLine,
+                "Removed 1 unfinished copy that a run cut short had left in the archive (3 KB):",
+                $"  {Path.Combine("2026-06-14", "IMG_0002.JPG.partial")}",
+                "",
+                "Card     "),
+            output);
+        Assert.EndsWith(
+            string.Join(Environment.NewLine,
+                "  2026-06-14   2 files   1 copied, 1 already in the archive",
+                "",
+                "SAFE TO FORMAT. All 2 files are in the archive, read back from there and matched against the card.",
+                ""),
+            output);
+        Assert.Equal(new[] { "2026-06-14/IMG_0001.JPG", "2026-06-14/IMG_0002.JPG" }, _box.ArchiveListing());
+    }
+
+    [Fact]
+    public void A_run_that_never_gets_to_copying_still_says_which_pictures_are_missing()
+    {
+        _box.OnCard("DCIM/IMG_0001.JPG", Sunday);
+        _box.Offload();
+        KilledWhileCopying("2026-06-13", "IMG_9743.JPG");
+
+        var (exitCode, output) = _box.Offload("--day-starts", "05:00");
+
+        Assert.Equal(2, exitCode);
+        Assert.StartsWith("Removed 1 unfinished copy that a run cut short had left in the archive (3 KB):", output);
+        Assert.Contains("Stopped before copying anything. Shooting days in this archive start at 00:00, not 05:00.", output);
+        Assert.EndsWith(
+            string.Join(Environment.NewLine,
+                "",
+                "1 file that a run cut short was copying is still not in the archive:",
+                $"  {Path.Combine("2026-06-13", "IMG_9743.JPG")}",
+                "If the card that run was copying has not been run again since, run it again.",
+                ""),
+            output);
     }
 
     [Fact]
