@@ -972,6 +972,8 @@ public sealed class OffloadTests : IDisposable
     [InlineData("AVF_INFO/AVIN0001.BNP")]
     [InlineData("AVF_INFO/PRV00001.BIN")]
     [InlineData("PRIVATE/M4ROOT/THMBNL/C0001T01.JPG")]
+    [InlineData("PRIVATE/M4ROOT/MEDIAPRO.XML")]
+    [InlineData("PRIVATE/M4ROOT/STATUS.BIN")]
     public void Index_files_of_the_common_makes_are_recognised(string indexFile)
     {
         _box.OnCard("DCIM/100MEDIA/IMG_0001.JPG", Saturday);
@@ -1004,6 +1006,47 @@ public sealed class OffloadTests : IDisposable
         Assert.Equal(
             new[] { "2026-06-13/C0001.MP4", "2026-06-13/C0001M01.XML", "2026-06-13/C0002.MP4", "2026-06-13/DSC00101.JPG" },
             _box.ArchiveListing());
+    }
+
+    [Fact]
+    public void A_Sony_card_with_nothing_but_the_cameras_own_files_left_on_it_is_plainly_safe_to_format()
+    {
+        _box.OnCard("DCIM/100MSDCF/DSC00101.ARW", Saturday);
+        _box.OnCard("DCIM/100MSDCF/DSC00101.JPG", Saturday);
+        _box.OnCard("PRIVATE/M4ROOT/CLIP/C0001.MP4", Saturday);
+        _box.OnCard("PRIVATE/M4ROOT/CLIP/C0001M01.XML", Saturday);
+        _box.OnCard("PRIVATE/M4ROOT/THMBNL/C0001T01.JPG", Saturday);
+        _box.OnCard("PRIVATE/M4ROOT/MEDIAPRO.XML", Saturday);
+        _box.OnCard("PRIVATE/M4ROOT/STATUS.BIN", Saturday);
+        _box.OnCard("PRIVATE/SONY/SONYCARD.IND", Saturday);
+        _box.OnCard("AVF_INFO/AVIN0001.INP", Saturday);
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("Not copying 5 index files that the camera keeps for itself.", output);
+        Assert.EndsWith(
+            "SAFE TO FORMAT. All 4 files are in the archive, read back from there and matched against the card." + Environment.NewLine,
+            output);
+        Assert.DoesNotContain("unless", output);
+        Assert.DoesNotContain("MEDIAPRO", output);
+        Assert.DoesNotContain("STATUS", output);
+    }
+
+    [Fact]
+    public void Files_with_those_names_anywhere_else_on_a_card_are_still_listed_as_left_behind()
+    {
+        _box.OnCard("DCIM/100MSDCF/DSC00101.JPG", Saturday);
+        _box.OnCard("NOTES/STATUS.BIN", Saturday);
+        _box.OnCard("PRIVATE/M4ROOT/CLIP/MEDIAPRO.XML", Saturday);
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.DoesNotContain("Not copying", output);
+        Assert.Contains(Path.Combine("NOTES", "STATUS.BIN"), output);
+        Assert.Contains(Path.Combine("PRIVATE", "M4ROOT", "CLIP", "MEDIAPRO.XML"), output);
+        Assert.Contains("SAFE TO FORMAT, unless you want the 2 files listed above that were not copied.", output);
     }
 
     [Fact]

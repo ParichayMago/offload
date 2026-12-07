@@ -34,7 +34,8 @@ internal static class FileKinds
     /// Index files a camera keeps for its own use and rebuilds on a freshly formatted card: Canon's
     /// catalogue (DCIM/CANONMSC/M0100.CTG), Nikon's marker file, Sony's card label and image database.
     /// So are the preview frames a Sony keeps for its clips (PRIVATE/M4ROOT/THMBNL/C0001T01.JPG), which
-    /// would otherwise pass for photos.
+    /// would otherwise pass for photos, and the two files it writes into PRIVATE/M4ROOT when it formats
+    /// a card, its clip database MEDIAPRO.XML and STATUS.BIN.
     /// The list is kept to files that are certain to be this, so that anything else left behind is reported.
     /// </summary>
     public static bool IsCameraIndex(string relativePath)
@@ -47,7 +48,10 @@ internal static class FileKinds
             || name.Equals("SONYCARD.IND", StringComparison.OrdinalIgnoreCase)
             || folders.Contains("AVF_INFO", StringComparer.OrdinalIgnoreCase)
             || (folders.Contains("THMBNL", StringComparer.OrdinalIgnoreCase)
-                && extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase));
+                && extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase))
+            || (folders is [.., var folder] && folder.Equals("M4ROOT", StringComparison.OrdinalIgnoreCase)
+                && (name.Equals("MEDIAPRO.XML", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("STATUS.BIN", StringComparison.OrdinalIgnoreCase)));
     }
 
     /// <summary>

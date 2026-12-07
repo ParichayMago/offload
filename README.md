@@ -192,7 +192,8 @@ at all is reported too.
 - Index files that the camera keeps for itself are not copied, and only their number is mentioned:
   Canon's `DCIM/CANONMSC/*.CTG`, Nikon's `NIKON001.DSC`, Sony's `SONYCARD.IND` and `AVF_INFO` folder.
   The same goes for the preview frame a Sony keeps for each clip, the JPEGs in its `THMBNL` folder
-  such as `PRIVATE/M4ROOT/THMBNL/C0001T01.JPG`.
+  such as `PRIVATE/M4ROOT/THMBNL/C0001T01.JPG`, and for `MEDIAPRO.XML` and `STATUS.BIN` in
+  `PRIVATE/M4ROOT`, which the camera writes when it formats a card.
   Clutter written by computers (`.Trashes`, `._*`, `System Volume Information`, `Thumbs.db`) is
   ignored without mention.
 - Any other file that is not a photo, video or sound is not copied either, but each one is listed
