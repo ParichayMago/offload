@@ -33,10 +33,13 @@ internal sealed class Sandbox : IDisposable
         .ToArray();
 
     /// <summary>Every picture and clip in the archive, as paths relative to it with forward slashes.</summary>
-    public string[] ArchiveListing() => Directory
-        .EnumerateFiles(Archive, "*", SearchOption.AllDirectories)
+    /// <param name="inPulledArchive">Lists the archive that <see cref="DropArchive"/> took away.</param>
+    public string[] ArchiveListing(bool inPulledArchive = false) => Listing(inPulledArchive ? Archive + "-pulled" : Archive);
+
+    private static string[] Listing(string archive) => Directory
+        .EnumerateFiles(archive, "*", SearchOption.AllDirectories)
         .Where(f => Path.GetFileName(f) is not (ChecksumList.FileName or ArchiveSettings.FileName or ArchiveTurn.FileName))
-        .Select(f => Path.GetRelativePath(Archive, f).Replace('\\', '/'))
+        .Select(f => Path.GetRelativePath(archive, f).Replace('\\', '/'))
         .Order(StringComparer.Ordinal)
         .ToArray();
 
@@ -65,6 +68,14 @@ internal sealed class Sandbox : IDisposable
     {
         if (!OperatingSystem.IsWindows())
             File.SetUnixFileMode(path, UnixFileMode.None);
+    }
+
+    /// <summary>Lets nothing be added to or removed from a folder, or allows it again.</summary>
+    public static void Freeze(string folder, bool frozen = true)
+    {
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(
+                folder, UnixFileMode.UserRead | UnixFileMode.UserExecute | (frozen ? UnixFileMode.None : UnixFileMode.UserWrite));
     }
 
     /// <summary>Swaps in an empty card, as when the next card goes into the reader.</summary>

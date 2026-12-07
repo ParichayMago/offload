@@ -18,6 +18,33 @@ internal static class Report
         _ => $"{bytes} bytes",
     };
 
+    /// <summary>Says what was done about the unfinished copies an earlier run left behind.</summary>
+    public static void WriteUnfinishedCopies(TextWriter output, IReadOnlyList<UnfinishedCopy> found)
+    {
+        var removed = found.Where(c => c.NotRemoved is null).ToList();
+        if (removed.Count > 0)
+        {
+            output.WriteLine(
+                $"Removed {(removed.Count == 1 ? "1 unfinished copy" : $"{Count(removed.Count)} unfinished copies")} " +
+                $"that a run cut short had left in the archive ({Size(removed.Sum(c => c.Length))}):");
+            WriteList(output, removed.Select(c => c.ArchivePath).ToList());
+        }
+
+        var stuck = found.Where(c => c.NotRemoved is not null).ToList();
+        if (stuck.Count > 0)
+        {
+            output.WriteLine(
+                $"{(stuck.Count == 1 ? "1 unfinished copy" : $"{Count(stuck.Count)} unfinished copies")} that a run cut short " +
+                $"had left in the archive could not be removed and {(stuck.Count == 1 ? "is" : "are")} still there:");
+            WriteList(output, stuck.Select(c => $"{c.ArchivePath}: {c.NotRemoved}").ToList());
+        }
+
+        if (found.Any(c => !c.PictureIsThere))
+            output.WriteLine("If the card that run was copying has not been run again since, run it again.");
+        if (found.Count > 0)
+            output.WriteLine();
+    }
+
     /// <summary>Prints what happened and the verdict.</summary>
     /// <param name="redated">Archive files whose impossible date was replaced by the card's.</param>
     /// <param name="stopped">Set when the run ended before the last file.</param>

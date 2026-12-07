@@ -63,6 +63,14 @@ internal static class Program
 
         using var turnAtArchive = turn;
 
+        if (turn is { LastRunWasCutShort: true })
+        {
+            var unfinished = UnfinishedCopies.Clear(options.Archive, out var allClear);
+            Report.WriteUnfinishedCopies(output, unfinished);
+            if (!allClear)
+                turn.LeaveUnfinished();
+        }
+
         if (SettleDayStart(options, out var dayStarts, out var rememberDayStart) is { } dayStartProblem)
         {
             output.WriteLine(dayStartProblem);
@@ -153,6 +161,8 @@ internal static class Program
 
             var results = archiver.Archive(card, cancel);
             status.Clear();
+            if (archiver.MayHaveLeftUnfinishedCopy)
+                turn?.LeaveUnfinished();
 
             var safe = Report.Write(output, card, results, archiver.Warnings, archiver.Redated, archiver.Stopped);
             return archiver.Stopped?.Reason == StopReason.Interrupted ? Interrupted : safe ? Safe : NotSafe;

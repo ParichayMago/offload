@@ -71,7 +71,7 @@ internal sealed record EarlyStop(StopReason Reason, string? Folder = null, CardF
 internal sealed class Archiver
 {
     private const int BufferSize = 1 << 20;
-    private const string PartialSuffix = ".partial";
+    public const string PartialSuffix = ".partial";
     private const string ArchiveGone = "the archive folder is no longer there";
 
     private readonly string _archiveRoot;
@@ -114,6 +114,12 @@ internal sealed class Archiver
     /// <summary>Archive files, relative to the archive folder, whose impossible date was replaced by the card's.</summary>
     public IReadOnlyList<string> Redated => _redated;
 
+    /// <summary>
+    /// True when a copy may still be lying in the archive under its unfinished name, because it could
+    /// not be removed or the archive went away with it.
+    /// </summary>
+    public bool MayHaveLeftUnfinishedCopy { get; private set; }
+
     /// <summary>Set when the run ended before the last file.</summary>
     public EarlyStop? Stopped { get; private set; }
 
@@ -144,6 +150,7 @@ internal sealed class Archiver
             {
                 // What failed in this shot failed for want of the card or the archive, so it counts as not reached.
                 Stopped = new EarlyStop(gone, gone == StopReason.ArchiveGone ? _archiveRoot : card.Root, failed.File);
+                MayHaveLeftUnfinishedCopy |= gone == StopReason.ArchiveGone;
                 results.AddRange(ofShot.Where(r => r.Outcome != Outcome.Failed));
                 break;
             }
@@ -500,7 +507,15 @@ internal sealed class Archiver
         }
         finally
         {
-            File.Delete(partial);
+            try
+            {
+                File.Delete(partial);
+            }
+            catch (Exception e) when (IsFileTrouble(e))
+            {
+                MayHaveLeftUnfinishedCopy = true;
+                throw;
+            }
         }
     }
 

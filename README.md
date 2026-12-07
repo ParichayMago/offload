@@ -62,8 +62,9 @@ Another offload run is copying into this archive. This one starts as soon as tha
 
 The runs take turns through `offload.lock` at the top of the archive, which a run holds open while it
 works. A run that crashes or is killed lets go of it, so it never keeps the next run out. The file
-stays in the archive between runs and can be deleted whenever no run is going. Taking turns relies
-on the file locking of the drive the archive is on, which some network drives do not provide.
+stays in the archive between runs, notes whether the last run came to an end, and can be deleted
+whenever no run is going. Taking turns relies on the file locking of the drive the archive is on,
+which some network drives do not provide.
 
 ## When the card or the archive disappears part-way
 
@@ -192,6 +193,23 @@ the system may answer part of the read-back from memory.
 
 A file that was already in the archive is read in full on both sides and compared the same way.
 Each proven file's checksum is added to `checksums.sha256` in its day folder.
+
+## What a run that was cut short leaves behind
+
+A run that is killed, or loses power or its archive drive, can leave the copy it was making in a day
+folder as `<name>.partial`. The next run of any card, into that archive, removes what it finds under
+such a name directly in the day folders, and says so before anything else:
+
+```
+Removed 1 unfinished copy that a run cut short had left in the archive (455 KB):
+  2026-08-22/IMG_9743.JPG.partial
+If the card that run was copying has not been run again since, run it again.
+```
+
+The last line appears when the picture itself is not in that folder. Looking through every day
+folder takes a while on a large archive, so it is only done when the run before did not come to an
+end, which `offload.lock` keeps note of, or when nothing is known about it, as on the first run with
+this version.
 
 ## Exit codes
 
