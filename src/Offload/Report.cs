@@ -76,8 +76,9 @@ internal static class Report
 
         WriteDays(output, results);
         WriteFoundInside(output, results);
+        WriteFoundUnderAnotherDay(output, results);
         WriteRenamed(output, results);
-        WriteSecondCopies(output, results);
+        WriteSecondCopies(output, results, card.ClockCorrected);
         WriteRedated(output, redated);
         if (stopped is null)
             WriteLeftBehind(output, card.LeftBehind);
@@ -305,10 +306,32 @@ internal static class Report
     }
 
     /// <summary>
-    /// Names the files of a card with a corrected clock that an earlier run without the correction
-    /// left under another day, since those are in the archive twice now and only the owner can delete one.
+    /// Says which files were found under the day before or after the one this run worked out, so that
+    /// a run that was not given the clock correction an earlier one had does not pass unnoticed.
     /// </summary>
-    private static void WriteSecondCopies(TextWriter output, IReadOnlyList<FileResult> results)
+    private static void WriteFoundUnderAnotherDay(TextWriter output, IReadOnlyList<FileResult> results)
+    {
+        var elsewhere = results.Where(r => r.InsteadOf is not null && r.ArchivePath is not null).ToList();
+        if (elsewhere.Count == 0)
+            return;
+
+        var one = elsewhere.Count == 1;
+        output.WriteLine();
+        output.WriteLine(
+            $"Found in the folder of a neighbouring day, where an earlier run filed {(one ? "it" : "them")}, " +
+            $"and left there ({Files(elsewhere.Count)}):");
+        WriteList(output, elsewhere.Select(r => $"{InArchive(r)}, not {r.InsteadOf}").ToList());
+        output.WriteLine(
+            $"By the camera's own clock {(one ? "it belongs" : "they belong")} under the other day. " +
+            "If that run was given --clock, give it on every run of this card.");
+    }
+
+    /// <summary>
+    /// Names the files that the archive holds under two days, as runs of one card with and without a
+    /// clock correction leave them, since only the owner can delete one of the two.
+    /// </summary>
+    /// <param name="clockCorrected">True when this run had a correction, which says which of the two is filed rightly.</param>
+    private static void WriteSecondCopies(TextWriter output, IReadOnlyList<FileResult> results, bool clockCorrected)
     {
         var twice = results.Where(r => r.SecondCopy is not null && r.ArchivePath is not null).ToList();
         if (twice.Count == 0)
@@ -316,18 +339,31 @@ internal static class Report
 
         var one = twice.Count == 1;
         output.WriteLine();
+        if (clockCorrected)
+        {
+            output.WriteLine(
+                "Filed by the corrected clock, but also still in the folder of the day the camera's own clock gave " +
+                $"({Files(twice.Count)}):");
+            WriteList(output, twice.Select(r => $"{r.SecondCopy} is a second copy of {InArchive(r)}").ToList());
+            output.WriteLine(
+                $"An earlier run without this --clock put {(one ? "it" : "them")} there. offload never deletes from the archive; " +
+                $"delete the second {(one ? "copy" : "copies")} yourself.");
+            return;
+        }
+
+        output.WriteLine($"In the archive twice, under two days ({Files(twice.Count)}):");
+        WriteList(output, twice.Select(r => $"{InArchive(r)} and {r.SecondCopy} are the same file").ToList());
         output.WriteLine(
-            "Filed by the corrected clock, but also still in the folder of the day the camera's own clock gave " +
-            $"({Files(twice.Count)}):");
-        WriteList(output, twice
-            .Select(r =>
-                $"{r.SecondCopy} is a second copy of " +
-                Path.Combine(r.Inside is null ? r.Folder : Path.Combine(r.Folder, r.Inside), Path.GetFileName(r.ArchivePath!)))
-            .ToList());
-        output.WriteLine(
-            $"An earlier run without this --clock put {(one ? "it" : "them")} there. offload never deletes from the archive; " +
-            $"delete the second {(one ? "copy" : "copies")} yourself.");
+            "Runs of this card with and without --clock file pictures taken near the change of day under different days. " +
+            "offload never deletes from the archive; " +
+            $"delete the {(one ? "copy" : "copies")} under the wrong day yourself.");
     }
+
+    /// <summary>Where a file is in the archive, relative to the archive folder.</summary>
+    private static string InArchive(FileResult result) =>
+        Path.Combine(
+            result.Inside is null ? result.Folder : Path.Combine(result.Folder, result.Inside),
+            Path.GetFileName(result.ArchivePath!));
 
     private static void WriteRedated(TextWriter output, IReadOnlyList<string> redated)
     {

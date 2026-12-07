@@ -26,12 +26,14 @@ internal sealed record UnreadableFolder(string RelativePath, string Reason);
 
 /// <param name="CameraIndexFiles">Not copied and never wanted; see <see cref="FileKinds.IsCameraIndex"/>.</param>
 /// <param name="LeftBehind">Not copied, but nothing we recognise: the owner should be told about each one.</param>
+/// <param name="ClockCorrected">True when the shots' days were worked out with a correction to the camera's clock.</param>
 internal sealed record CardContents(
     string Root,
     IReadOnlyList<Shot> Shots,
     IReadOnlyList<CardFile> CameraIndexFiles,
     IReadOnlyList<CardFile> LeftBehind,
-    IReadOnlyList<UnreadableFolder> UnreadableFolders)
+    IReadOnlyList<UnreadableFolder> UnreadableFolders,
+    bool ClockCorrected)
 {
     public int FileCount => Shots.Sum(s => s.Files.Count);
     public long ByteCount => Shots.Sum(s => s.Files.Sum(f => f.File.Length));
@@ -80,7 +82,8 @@ internal sealed class CardScanner
         var scanner = new CardScanner(Path.GetFullPath(root), dayStarts, clockCorrection, progress, cancel);
         scanner.Visit(new DirectoryInfo(scanner._root));
         return new CardContents(
-            scanner._root, scanner._shots, scanner._cameraIndexFiles, scanner._leftBehind, scanner._unreadable);
+            scanner._root, scanner._shots, scanner._cameraIndexFiles, scanner._leftBehind, scanner._unreadable,
+            clockCorrection != TimeSpan.Zero);
     }
 
     private void Visit(DirectoryInfo folder)

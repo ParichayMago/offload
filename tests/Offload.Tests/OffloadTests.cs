@@ -139,6 +139,22 @@ public sealed class OffloadTests : IDisposable
     }
 
     [Fact]
+    public void A_card_run_again_after_the_start_of_day_was_edited_is_found_under_the_day_it_was_filed()
+    {
+        _box.OnCard("DCIM/MVI_0001.MP4", new DateTime(2026, 6, 14, 0, 30, 0));
+        _box.OnCard("DCIM/MVI_0002.MP4", new DateTime(2026, 6, 14, 9, 0, 0));
+        _box.Offload();
+        File.WriteAllText(_box.InArchive("offload-settings.txt"), "day-starts 04:00\n");
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("2 files   2 already in the archive", output);
+        Assert.Contains($"  {Path.Combine("2026-06-14", "MVI_0001.MP4")}, not 2026-06-13", output);
+        Assert.Equal(new[] { "2026-06-14/MVI_0001.MP4", "2026-06-14/MVI_0002.MP4" }, _box.ArchiveListing());
+    }
+
+    [Fact]
     public void A_settings_file_that_cannot_be_understood_stops_the_run()
     {
         _box.OnCard("DCIM/IMG_0001.CR3", Saturday);
@@ -240,6 +256,131 @@ public sealed class OffloadTests : IDisposable
         Assert.Equal(
             new[] { "2026-06-13/IMG_0001.JPG", "2026-06-13/IMG_0002.JPG", "2026-06-14/IMG_0002.CR2", "2026-06-14/IMG_0002.JPG" },
             _box.ArchiveListing());
+    }
+
+    [Fact]
+    public void A_run_without_the_correction_finds_the_pictures_where_the_corrected_run_filed_them()
+    {
+        var evening = new DateTime(2026, 6, 13, 22, 50, 0);
+        var lateEvening = new DateTime(2026, 6, 13, 23, 23, 0);
+        Sandbox.Put(_box.InArchive("2026-06-13", "IMG_0002.CR3"), Saturday, Sandbox.RawTakenAt(Saturday, R6));
+        _box.OnCard("DCIM/IMG_0001.JPG", Sunday, Sandbox.JpegTakenAt(evening, FiveD));
+        _box.OnCard("DCIM/IMG_0002.CR2", Sunday, Sandbox.RawTakenAt(lateEvening, FiveD));
+        _box.OnCard("DCIM/IMG_0002.JPG", Sunday, Sandbox.JpegTakenAt(lateEvening, FiveD));
+        _box.OnCard("DCIM/MVI_0003.MP4", lateEvening);
+        _box.Offload("--clock", "+1:00", "--day-starts", "00:00");
+        var filed = _box.ArchiveListing();
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains(
+            string.Join(Environment.NewLine, new[]
+            {
+                "  2026-06-13    1 file   1 already in the archive",
+                "  2026-06-14   3 files   3 already in the archive",
+                "",
+                "Found in the folder of a neighbouring day, where an earlier run filed them, and left there (3 files):",
+                $"  {Path.Combine("2026-06-14", "IMG_0002.CR2")}, not 2026-06-13",
+                $"  {Path.Combine("2026-06-14", "IMG_0002.JPG")}, not 2026-06-13",
+                $"  {Path.Combine("2026-06-14", "MVI_0003.MP4")}, not 2026-06-13",
+                "By the camera's own clock they belong under the other day. If that run was given --clock, give it on every run of this card.",
+                "",
+                "SAFE TO FORMAT. All 4 files are in the archive",
+            }),
+            output);
+        Assert.DoesNotContain("different name", output);
+        Assert.Equal(filed, _box.ArchiveListing());
+        Assert.Equal(
+            new[]
+            {
+                "2026-06-13/IMG_0001.JPG", "2026-06-13/IMG_0002.CR3", "2026-06-14/IMG_0002.CR2", "2026-06-14/IMG_0002.JPG",
+                "2026-06-14/MVI_0003.MP4",
+            },
+            filed);
+    }
+
+    [Fact]
+    public void A_file_missing_from_a_shot_filed_under_a_neighbouring_day_goes_back_beside_the_rest_of_it()
+    {
+        var lateEvening = new DateTime(2026, 6, 13, 23, 23, 0);
+        _box.OnCard("DCIM/IMG_0002.CR2", Sunday, Sandbox.RawTakenAt(lateEvening));
+        var jpeg = _box.OnCard("DCIM/IMG_0002.JPG", Sunday, Sandbox.JpegTakenAt(lateEvening));
+        _box.Offload("--clock", "+1:00");
+        File.Delete(_box.InArchive("2026-06-14", "IMG_0002.JPG"));
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("  2026-06-14   2 files   1 copied, 1 already in the archive", output);
+        Assert.Contains(
+            $"  {Path.Combine("2026-06-14", "IMG_0002.JPG")} was missing from the archive. It has been copied from this card again.",
+            output);
+        Assert.Equal(new[] { "2026-06-14/IMG_0002.CR2", "2026-06-14/IMG_0002.JPG" }, _box.ArchiveListing());
+        Assert.Equal(jpeg, File.ReadAllBytes(_box.InArchive("2026-06-14", "IMG_0002.JPG")));
+    }
+
+    [Fact]
+    public void Pictures_filed_under_two_days_are_named_by_a_run_without_the_correction_and_not_put_back_once_tidied()
+    {
+        var lateEvening = new DateTime(2026, 6, 13, 23, 23, 0);
+        Sandbox.Put(_box.InArchive("2026-06-13", "IMG_0002.CR3"), Saturday, Sandbox.RawTakenAt(Saturday, R6));
+        _box.OnCard("DCIM/IMG_0002.CR2", Sunday, Sandbox.RawTakenAt(lateEvening, FiveD));
+        _box.OnCard("DCIM/IMG_0002.JPG", Sunday, Sandbox.JpegTakenAt(lateEvening, FiveD));
+        _box.Offload("--day-starts", "00:00");
+        _box.Offload("--clock", "+1:00");
+        var underBothDays = new[]
+        {
+            "2026-06-13/IMG_0002-2.CR2", "2026-06-13/IMG_0002-2.JPG", "2026-06-13/IMG_0002.CR3",
+            "2026-06-14/IMG_0002.CR2", "2026-06-14/IMG_0002.JPG",
+        };
+        Assert.Equal(underBothDays, _box.ArchiveListing());
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("  2026-06-13   2 files   2 already in the archive", output);
+        Assert.Contains(
+            string.Join(Environment.NewLine, new[]
+            {
+                "In the archive twice, under two days (2 files):",
+                $"  {Path.Combine("2026-06-13", "IMG_0002-2.CR2")} and {Path.Combine("2026-06-14", "IMG_0002.CR2")} are the same file",
+                $"  {Path.Combine("2026-06-13", "IMG_0002-2.JPG")} and {Path.Combine("2026-06-14", "IMG_0002.JPG")} are the same file",
+                "Runs of this card with and without --clock file pictures taken near the change of day under different days. " +
+                "offload never deletes from the archive; delete the copies under the wrong day yourself.",
+                "",
+                "SAFE TO FORMAT.",
+            }),
+            output);
+        Assert.Equal(underBothDays, _box.ArchiveListing());
+
+        File.Delete(_box.InArchive("2026-06-13", "IMG_0002-2.CR2"));
+        File.Delete(_box.InArchive("2026-06-13", "IMG_0002-2.JPG"));
+        var (exitCodeOnceTidied, outputOnceTidied) = _box.Offload();
+
+        Assert.Equal(0, exitCodeOnceTidied);
+        Assert.Contains("  2026-06-14   2 files   2 already in the archive", outputOnceTidied);
+        Assert.Contains("Found in the folder of a neighbouring day", outputOnceTidied);
+        Assert.DoesNotContain("CHECK YOUR ARCHIVE", outputOnceTidied);
+        Assert.DoesNotContain("twice", outputOnceTidied);
+        Assert.Equal(
+            new[] { "2026-06-13/IMG_0002.CR3", "2026-06-14/IMG_0002.CR2", "2026-06-14/IMG_0002.JPG" }, _box.ArchiveListing());
+    }
+
+    [Fact]
+    public void A_different_picture_with_the_same_name_under_a_neighbouring_day_does_not_stand_in_for_the_cards()
+    {
+        var otherPicture = Sandbox.Put(_box.InArchive("2026-06-14", "IMG_0002.JPG"), Sunday, new byte[5000]);
+        var onCard = _box.OnCard("DCIM/IMG_0002.JPG", Saturday, size: 5000);
+
+        var (exitCode, output) = _box.Offload("--day-starts", "00:00");
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("  2026-06-13   1 file   1 copied", output);
+        Assert.DoesNotContain("neighbouring day", output);
+        Assert.DoesNotContain("twice", output);
+        Assert.Equal(onCard, File.ReadAllBytes(_box.InArchive("2026-06-13", "IMG_0002.JPG")));
+        Assert.Equal(otherPicture, File.ReadAllBytes(_box.InArchive("2026-06-14", "IMG_0002.JPG")));
     }
 
     [Theory]

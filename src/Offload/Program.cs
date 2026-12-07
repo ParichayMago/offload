@@ -357,7 +357,8 @@ internal static class Program
 
     /// <summary>
     /// The size of the card's files that the archive does not seem to have yet, going by name and size:
-    /// in the day's folder, or in a folder inside it.
+    /// in the day's folder, in a folder inside it or, for a card run without a clock correction, in the
+    /// folder of the day before or after.
     /// </summary>
     internal static long BytesStillToCopy(string archive, DayFolders dayFolders, CardContents card)
     {
@@ -372,6 +373,14 @@ internal static class Program
                 var existing = new FileInfo(Path.Combine(dayFolder, name));
                 if (existing.Exists && existing.Length == file.File.Length)
                     continue;
+
+                if (!card.ClockCorrected && new[] { shot.Day.AddDays(1), shot.Day.AddDays(-1) }.Any(day =>
+                        dayFolders.Existing(day) is [var neighbour]
+                        && new FileInfo(Path.Combine(archive, neighbour, name)) is { Exists: true } filed
+                        && filed.Length == file.File.Length))
+                {
+                    continue;
+                }
 
                 if (!innerFolders.TryGetValue(dayFolder, out var inside))
                     innerFolders[dayFolder] = inside = new InnerFolders(dayFolder);

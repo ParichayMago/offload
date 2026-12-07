@@ -107,8 +107,9 @@ day-starts 04:00
 ```
 
 - A run that asks for a different time than the archive's own stops before copying anything.
-- To change the time for good, edit that file. Pictures already archived stay where they are, so
-  running an old card again afterwards can copy its after-midnight pictures into a second folder.
+- To change the time for good, edit that file. Pictures already archived stay where they are.
+  Running an old card again afterwards finds its after-midnight pictures under the day they were
+  filed, as described under "A camera whose clock was wrong", and does not copy them again.
 - An archive that already has day folders but no settings file (one filled by an early version of
   offload) asks for `--day-starts` once, and remembers it from then on.
 
@@ -125,8 +126,7 @@ offload /media/dee/EOS_DIGITAL ~/Photos --clock -0:20    the clock was twenty mi
 
 - The `+` or `-` is required, so that the direction is always stated.
 - It applies to this run's card only and is not remembered: give it on every run of that card, and
-  leave it off for the other cards. A run of the same card without it files the pictures by the
-  camera's own clock again, in the other day's folder.
+  leave it off for the other cards.
 - It applies to the capture time inside a picture and to the file dates used for video and sound,
   since the same clock set both.
 - Only the choice of day folder changes. The pictures, the times recorded inside them and their file
@@ -147,6 +147,30 @@ An earlier run without this --clock put them there. offload never deletes from t
 
 A second copy is found when it is directly in that day's folder under the picture's name, with or
 without a `-2`, and has the same contents.
+
+A run of that card without `--clock` does not copy those pictures again under the camera's own day.
+Before copying a shot that is not in its day's folder, offload looks in the folders of the day
+before and the day after, again for the picture's name and the same contents. A shot found there
+is checked there, anything missing from it is put back there, and the report says so:
+
+```
+Found in the folder of a neighbouring day, where an earlier run filed them, and left there (4 files):
+  2026-09-06/IMG_0117.CR2, not 2026-09-05
+  2026-09-06/IMG_0117.JPG, not 2026-09-05
+  2026-09-06/IMG_0118.CR2, not 2026-09-05
+  2026-09-06/IMG_0118.JPG, not 2026-09-05
+By the camera's own clock they belong under the other day. If that run was given --clock, give it on every run of this card.
+```
+
+If the pictures are under both days, a run without `--clock` cannot tell which day is right, so it
+names both copies and leaves the choice to you:
+
+```
+In the archive twice, under two days (2 files):
+  2026-09-05/IMG_0117-2.CR2 and 2026-09-06/IMG_0117.CR2 are the same file
+  2026-09-05/IMG_0117-2.JPG and 2026-09-06/IMG_0117.JPG are the same file
+Runs of this card with and without --clock file pictures taken near the change of day under different days. offload never deletes from the archive; delete the copies under the wrong day yourself.
+```
 
 ## When the archive is not as it was left
 

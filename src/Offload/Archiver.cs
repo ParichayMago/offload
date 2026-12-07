@@ -27,10 +27,16 @@ internal sealed record FileResult(ShotFile Source, DateOnly Day, string Folder, 
     public string? Inside { get; init; }
 
     /// <summary>
-    /// For a file of a card whose clock is corrected: a copy of it that is still where an earlier run
-    /// without the correction filed it, relative to the archive folder. Null when there is none.
+    /// Another copy of the file that the archive holds under another day, relative to the archive
+    /// folder: where a run with a different clock correction filed it. Null when there is none.
     /// </summary>
     public string? SecondCopy { get; init; }
+
+    /// <summary>
+    /// For a file found under a neighbouring day, where an earlier run filed it: the name of the day
+    /// folder this run would have put it in. Null for a file under the day this run gave it.
+    /// </summary>
+    public string? InsteadOf { get; init; }
 }
 
 internal enum Suspicion
@@ -90,6 +96,7 @@ internal sealed class Archiver
     private readonly HashSet<string> _atTopOfArchive = new();
     private readonly Dictionary<string, InnerFolders> _innerFolders = new();
     private readonly Dictionary<string, FrameNames> _frameNames = new();
+    private readonly Dictionary<string, ILookup<long, string>> _namesBySize = new();
     private long _bytesDone;
 
     /// <summary>Lets tests damage a copy between writing and reading back.</summary>
@@ -143,7 +150,11 @@ internal sealed class Archiver
             var ofShot = new List<FileResult>();
             try
             {
-                Archive(shot, ofShot, cancel);
+                // A correction says which day is right. Without one, a shot that an earlier run filed
+                // under the day before or after, as a run with a correction does, is taken to be there.
+                Archive(
+                    shot, shot.Day, shot.Files.ToList(), new Dictionary<ShotFile, byte[]>(), ofShot, card.ClockCorrected,
+                    mayBeUnderNeighbouringDay: !card.ClockCorrected, cancel);
             }
             catch (OperationCanceledException)
             {
@@ -168,18 +179,26 @@ internal sealed class Archiver
         return results;
     }
 
+    /// <param name="day">The day to file the shot under.</param>
+    /// <param name="pending">The files of the shot that are still to be dealt with.</param>
     /// <param name="results">Filled as each file is dealt with, so that it holds what was done if the run is cancelled.</param>
-    private void Archive(Shot shot, List<FileResult> results, CancellationToken cancel)
+    private void Archive(
+        Shot shot, DateOnly day, List<ShotFile> pending, Dictionary<ShotFile, byte[]> cardHashes, List<FileResult> results,
+        bool clockCorrected, bool mayBeUnderNeighbouringDay, CancellationToken cancel)
     {
-        var folderName = _dayFolders.NameFor(shot.Day);
+        var folderName = _dayFolders.NameFor(day);
         var dayFolder = Path.Combine(_archiveRoot, folderName);
-        var cardHashes = new Dictionary<ShotFile, byte[]>();
-        var pending = shot.Files.ToList();
+
+        FileResult Result(ShotFile file, Outcome outcome, string? archivePath, string? problem) =>
+            new(file, day, folderName, outcome, archivePath, problem)
+            {
+                InsteadOf = day == shot.Day ? null : _dayFolders.NameFor(shot.Day),
+            };
 
         void Fail(ShotFile file, string problem)
         {
             pending.Remove(file);
-            results.Add(new FileResult(file, shot.Day, folderName, Outcome.Failed, null, problem));
+            results.Add(Result(file, Outcome.Failed, null, problem));
             Finished(file);
         }
 
@@ -255,12 +274,21 @@ internal sealed class Archiver
                 break;
         }
 
+        // Nothing of the shot is under its day. If it is under a neighbouring one, it is dealt with there
+        // like any shot under its day, and what looked wrong for it here, such as a copy gone missing, is not.
+        if (mayBeUnderNeighbouringDay && alreadyThere.Count == 0
+            && NeighbouringDayHolding(day, pending, cardHashes, cancel) is { } otherDay)
+        {
+            Archive(shot, otherDay, pending, cardHashes, results, clockCorrected, mayBeUnderNeighbouringDay: false, cancel);
+            return;
+        }
+
         foreach (var file in pending)
         {
             if (alreadyThere.TryGetValue(file, out var heldAt))
             {
                 var inside = Path.GetRelativePath(dayFolder, Path.GetDirectoryName(heldAt)!);
-                results.Add(new FileResult(file, shot.Day, folderName, Outcome.AlreadyArchived, heldAt, null)
+                results.Add(Result(file, Outcome.AlreadyArchived, heldAt, null) with
                 {
                     Inside = inside == "." ? null : inside,
                 });
@@ -276,12 +304,12 @@ internal sealed class Archiver
                 if (problem is null)
                     frameNames.Add(Path.GetFileName(target));
                 results.Add(problem is null
-                    ? new FileResult(file, shot.Day, folderName, Outcome.Copied, target, null)
-                    : new FileResult(file, shot.Day, folderName, Outcome.Failed, null, problem));
+                    ? Result(file, Outcome.Copied, target, null)
+                    : Result(file, Outcome.Failed, null, problem));
             }
             catch (Exception e) when (IsFileTrouble(e))
             {
-                results.Add(new FileResult(file, shot.Day, folderName, Outcome.Failed, null, e.Message));
+                results.Add(Result(file, Outcome.Failed, null, e.Message));
             }
 
             Finished(file);
@@ -301,48 +329,117 @@ internal sealed class Archiver
                 cardCopy is null ? null : Path.GetRelativePath(dayFolder, cardCopy), suspect.Reason));
         }
 
-        if (shot.DayOnCameraClock != shot.Day)
-            FindCopiesUnderUncorrectedDay(shot, results, cardHashes, checksums, cancel);
+        // A run with a correction looks where a run without one filed the shot; a run without, under the
+        // days either side, where a run with one may have.
+        var otherDays = clockCorrected
+            ? new[] { shot.DayOnCameraClock }
+            : new[] { day.AddDays(1), day.AddDays(-1) };
+        foreach (var other in otherDays.Where(other => other != day))
+            FindSecondCopies(other, results, cardHashes, checksums, cancel);
     }
 
     /// <summary>
-    /// A card whose clock is corrected may have been run before without the correction, which filed
-    /// some of its pictures under another day. Nothing in the archive is ever deleted or moved, so those
-    /// copies are still there. Each one found, by its name and proven by reading it, is noted with the
-    /// file's result, so that the report can say which files are now in the archive twice.
+    /// Runs of one card with and without a clock correction file some of its pictures under different
+    /// days. Nothing in the archive is ever deleted or moved, so a copy made by the other kind of run is
+    /// still there. Each one found, by its name and proven by reading it, is noted with the file's
+    /// result, so that the report can say which files are in the archive twice.
     /// </summary>
-    private void FindCopiesUnderUncorrectedDay(
-        Shot shot, List<FileResult> results, Dictionary<ShotFile, byte[]> cardHashes, ChecksumList checksums,
+    private void FindSecondCopies(
+        DateOnly otherDay, List<FileResult> results, Dictionary<ShotFile, byte[]> cardHashes, ChecksumList checksums,
         CancellationToken cancel)
     {
-        foreach (var folderName in _dayFolders.Existing(shot.DayOnCameraClock))
+        if (_dayFolders.Existing(otherDay) is not [var folderName])
+            return;
+
+        var folder = Path.Combine(_archiveRoot, folderName);
+        for (var i = 0; i < results.Count; i++)
         {
-            var folder = Path.Combine(_archiveRoot, folderName);
-            for (var i = 0; i < results.Count; i++)
+            var (result, file) = (results[i], results[i].Source);
+            if (result.ArchivePath is null || result.SecondCopy is not null)
+                continue;
+
+            var onCard = cardHashes.GetValueOrDefault(file) ?? checksums.Find(Path.GetFileName(result.ArchivePath));
+            if (onCard is null)
+                continue;
+
+            try
             {
-                var (result, file) = (results[i], results[i].Source);
-                if (result.ArchivePath is null || result.SecondCopy is not null)
-                    continue;
+                var copy = NamesakesOfSameSize(folder, file).FirstOrDefault(path => Same(HashArchived(path, cancel), onCard));
+                if (copy is not null)
+                    results[i] = result with { SecondCopy = Path.GetRelativePath(_archiveRoot, copy) };
+            }
+            catch (Exception e) when (IsFileTrouble(e))
+            {
+                // The card's file is safely in the archive either way; only the note about a second copy is lost.
+            }
+        }
+    }
 
-                var onCard = cardHashes.GetValueOrDefault(file) ?? checksums.Find(Path.GetFileName(result.ArchivePath));
-                if (onCard is null)
-                    continue;
+    /// <summary>
+    /// The day before or after, if its folder holds one of these files: under the file's name, with the
+    /// same contents, read in full on both sides. Null when neither does.
+    /// </summary>
+    private DateOnly? NeighbouringDayHolding(
+        DateOnly day, List<ShotFile> files, Dictionary<ShotFile, byte[]> cardHashes, CancellationToken cancel)
+    {
+        foreach (var other in new[] { day.AddDays(1), day.AddDays(-1) })
+        {
+            if (_dayFolders.Existing(other) is not [var folderName])
+                continue;
 
+            var folder = Path.Combine(_archiveRoot, folderName);
+            foreach (var file in files)
+            {
                 try
                 {
-                    // Under its own name, or under IMG_0001-2 if that name was taken there.
-                    var copy = Directory
-                        .EnumerateFiles(folder, file.Head + "*" + file.Tail + file.Extension)
-                        .FirstOrDefault(path => new FileInfo(path).Length == file.File.Length && Same(HashArchived(path, cancel), onCard));
-                    if (copy is not null)
-                        results[i] = result with { SecondCopy = Path.GetRelativePath(_archiveRoot, copy) };
+                    if (NamesakesOfSameSize(folder, file).Any(path => Same(HashArchived(path, cancel), CardHash(file, cardHashes, cancel))))
+                        return other;
                 }
                 catch (Exception e) when (IsFileTrouble(e))
                 {
-                    // The card's file is safely in the archive either way; only the note about a second copy is lost.
+                    // A file that cannot be read on either side is not found there; copying it says what is wrong.
                 }
             }
         }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The files directly in a folder that have the size of a card file and the name it would be archived
+    /// under, IMG_0001.JPG or IMG_0001-2.JPG, as full paths.
+    /// </summary>
+    private IEnumerable<string> NamesakesOfSameSize(string folder, ShotFile file)
+    {
+        if (!_namesBySize.TryGetValue(folder, out var bySize))
+        {
+            try
+            {
+                bySize = new DirectoryInfo(folder).EnumerateFiles().ToLookup(f => f.Length, f => f.Name);
+            }
+            catch (Exception e) when (IsFileTrouble(e))
+            {
+                bySize = Enumerable.Empty<string>().ToLookup(_ => 0L);
+            }
+
+            _namesBySize[folder] = bySize;
+        }
+
+        return bySize[file.File.Length].Where(name => IsArchiveNameOf(file, name)).Select(name => Path.Combine(folder, name));
+    }
+
+    private static bool IsArchiveNameOf(ShotFile file, string name)
+    {
+        var ending = file.Tail + file.Extension;
+        if (name.Length < file.Head.Length + ending.Length
+            || !name.StartsWith(file.Head, StringComparison.OrdinalIgnoreCase)
+            || !name.EndsWith(ending, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var counter = name.AsSpan(file.Head.Length, name.Length - file.Head.Length - ending.Length);
+        return counter.Length == 0 || (counter.Length > 1 && counter[0] == '-' && !counter[1..].ContainsAnyExcept("0123456789"));
     }
 
     /// <summary>
