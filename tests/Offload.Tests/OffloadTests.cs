@@ -971,6 +971,7 @@ public sealed class OffloadTests : IDisposable
     [InlineData("PRIVATE/SONY/SONYCARD.IND")]
     [InlineData("AVF_INFO/AVIN0001.BNP")]
     [InlineData("AVF_INFO/PRV00001.BIN")]
+    [InlineData("PRIVATE/M4ROOT/THMBNL/C0001T01.JPG")]
     public void Index_files_of_the_common_makes_are_recognised(string indexFile)
     {
         _box.OnCard("DCIM/100MEDIA/IMG_0001.JPG", Saturday);
@@ -981,6 +982,41 @@ public sealed class OffloadTests : IDisposable
         Assert.Equal(0, exitCode);
         Assert.Contains("Not copying 1 index file that the camera keeps for itself.", output);
         Assert.DoesNotContain("unless", output);
+    }
+
+    [Fact]
+    public void The_preview_frames_a_Sony_keeps_for_its_clips_stay_on_the_card()
+    {
+        _box.OnCard("DCIM/100MSDCF/DSC00101.JPG", Saturday);
+        _box.OnCard("PRIVATE/M4ROOT/CLIP/C0001.MP4", Saturday);
+        _box.OnCard("PRIVATE/M4ROOT/CLIP/C0001M01.XML", Saturday);
+        _box.OnCard("PRIVATE/M4ROOT/CLIP/C0002.MP4", Saturday);
+        _box.OnCard("PRIVATE/M4ROOT/THMBNL/C0001T01.JPG", Saturday);
+        _box.OnCard("PRIVATE/M4ROOT/THMBNL/C0002T01.JPG", Saturday);
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("Found 4 files to archive", output);
+        Assert.Contains("Not copying 2 index files that the camera keeps for itself.", output);
+        Assert.Contains("SAFE TO FORMAT. All 4 files are in the archive", output);
+        Assert.DoesNotContain("T01", output);
+        Assert.Equal(
+            new[] { "2026-06-13/C0001.MP4", "2026-06-13/C0001M01.XML", "2026-06-13/C0002.MP4", "2026-06-13/DSC00101.JPG" },
+            _box.ArchiveListing());
+    }
+
+    [Fact]
+    public void Only_the_JPEGs_in_the_preview_folder_itself_are_left_on_the_card()
+    {
+        _box.OnCard("DCIM/100MSDCF/THMBNL01.JPG", Saturday);
+        _box.OnCard("PRIVATE/M4ROOT/THMBNL/C0001T01.MP4", Saturday);
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.DoesNotContain("Not copying", output);
+        Assert.Equal(new[] { "2026-06-13/C0001T01.MP4", "2026-06-13/THMBNL01.JPG" }, _box.ArchiveListing());
     }
 
     [Fact]

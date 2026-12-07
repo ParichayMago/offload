@@ -33,17 +33,21 @@ internal static class FileKinds
     /// <summary>
     /// Index files a camera keeps for its own use and rebuilds on a freshly formatted card: Canon's
     /// catalogue (DCIM/CANONMSC/M0100.CTG), Nikon's marker file, Sony's card label and image database.
+    /// So are the preview frames a Sony keeps for its clips (PRIVATE/M4ROOT/THMBNL/C0001T01.JPG), which
+    /// would otherwise pass for photos.
     /// The list is kept to files that are certain to be this, so that anything else left behind is reported.
     /// </summary>
     public static bool IsCameraIndex(string relativePath)
     {
         var name = Path.GetFileName(relativePath);
-        return Path.GetExtension(name).Equals(".ctg", StringComparison.OrdinalIgnoreCase)
+        var extension = Path.GetExtension(name);
+        var folders = relativePath.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)[..^1];
+        return extension.Equals(".ctg", StringComparison.OrdinalIgnoreCase)
             || name.Equals("NIKON001.DSC", StringComparison.OrdinalIgnoreCase)
             || name.Equals("SONYCARD.IND", StringComparison.OrdinalIgnoreCase)
-            || relativePath
-                .Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-                .Contains("AVF_INFO", StringComparer.OrdinalIgnoreCase);
+            || folders.Contains("AVF_INFO", StringComparer.OrdinalIgnoreCase)
+            || (folders.Contains("THMBNL", StringComparer.OrdinalIgnoreCase)
+                && extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>
