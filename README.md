@@ -41,6 +41,20 @@ same goes after an interruption (Ctrl+C, a pulled cable): run the same command a
 
 The card is only ever read. No picture in the archive is ever overwritten or deleted.
 
+## Two cards at once
+
+Only one run copies into an archive at a time. With two card readers you can start a run for each
+card straight away; the second says so and waits, then starts by itself when the first has finished:
+
+```
+Another offload run is copying into this archive. This one starts as soon as that one has finished.
+```
+
+The runs take turns through `offload.lock` at the top of the archive, which a run holds open while it
+works. A run that crashes or is killed lets go of it, so it never keeps the next run out. The file
+stays in the archive between runs and can be deleted whenever no run is going. Taking turns relies
+on the file locking of the drive the archive is on, which some network drives do not provide.
+
 ## When the card or the archive disappears part-way
 
 A failing file does not normally stop the run: the rest of the card is still copied. A card that is

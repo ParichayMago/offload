@@ -42,6 +42,27 @@ internal static class Program
             return CouldNotStart;
         }
 
+        ArchiveTurn? turn;
+        try
+        {
+            turn = ArchiveTurn.Take(
+                options.Archive,
+                () =>
+                {
+                    output.WriteLine("Another offload run is copying into this archive. This one starts as soon as that one has finished.");
+                    output.WriteLine();
+                    output.Flush();
+                },
+                cancel);
+        }
+        catch (OperationCanceledException)
+        {
+            output.WriteLine("Stopped while waiting for the other run, before copying anything. DO NOT FORMAT THIS CARD.");
+            return Interrupted;
+        }
+
+        using var turnAtArchive = turn;
+
         if (SettleDayStart(options, out var dayStarts, out var rememberDayStart) is { } dayStartProblem)
         {
             output.WriteLine(dayStartProblem);

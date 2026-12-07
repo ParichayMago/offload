@@ -894,6 +894,73 @@ public sealed class OffloadTests : IDisposable
         Assert.Empty(_box.ArchiveListing());
     }
 
+    [Fact]
+    public void A_run_started_while_another_is_copying_into_the_archive_waits_its_turn()
+    {
+        const string Waiting = "Another offload run is copying into this archive. This one starts as soon as that one has finished.";
+        _box.OnCard("DCIM/IMG_0001.JPG", Saturday);
+        var written = new StringWriter();
+        var output = TextWriter.Synchronized(written);
+        string Output()
+        {
+            // The same lock the synchronized writer takes for each write.
+            lock (output)
+                return written.ToString();
+        }
+
+        Task<int> second;
+
+        using (ArchiveTurn.Take(_box.Archive, () => Assert.Fail("Nothing else has the archive yet.")))
+        {
+            second = Task.Run(() => Program.Run(new[] { _box.Card, _box.Archive }, output));
+
+            Assert.True(SpinWait.SpinUntil(() => Output().Contains(Waiting), TimeSpan.FromSeconds(30)));
+            Thread.Sleep(600);
+            Assert.False(second.IsCompleted);
+            Assert.Empty(_box.ArchiveListing());
+            Assert.False(File.Exists(ArchiveSettings.PathIn(_box.Archive)));
+        }
+
+        Assert.True(second.Wait(TimeSpan.FromSeconds(30)));
+        Assert.Equal(0, second.Result);
+        Assert.StartsWith(Waiting + Environment.NewLine + Environment.NewLine + "Card     ", Output());
+        Assert.Contains("SAFE TO FORMAT. The 1 file is in the archive", Output());
+        Assert.Equal(new[] { "2026-06-13/IMG_0001.JPG" }, _box.ArchiveListing());
+    }
+
+    [Fact]
+    public void A_run_stopped_while_it_waits_its_turn_has_touched_nothing()
+    {
+        _box.OnCard("DCIM/IMG_0001.JPG", Saturday);
+        var output = new StringWriter();
+
+        using (ArchiveTurn.Take(_box.Archive, () => { }))
+        {
+            var exitCode = Program.Run(new[] { _box.Card, _box.Archive }, output, cancel: new CancellationToken(canceled: true));
+
+            Assert.Equal(130, exitCode);
+        }
+
+        Assert.EndsWith(
+            "Stopped while waiting for the other run, before copying anything. DO NOT FORMAT THIS CARD." + Environment.NewLine,
+            output.ToString());
+        Assert.Empty(_box.ArchiveListing());
+    }
+
+    [SkippableOnWindowsOrAsRootFact]
+    public void An_archive_that_cannot_be_written_to_is_still_checked_without_waiting_for_anyone()
+    {
+        _box.OnCard("DCIM/IMG_0001.JPG", Saturday);
+        _box.Offload();
+        Sandbox.MakeUnreadableAt(_box.InArchive(ArchiveTurn.FileName));
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.DoesNotContain("Another offload run", output);
+        Assert.Contains("1 file   1 already in the archive", output);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
