@@ -68,6 +68,27 @@ stays in the archive between runs, notes whether the last run came to an end, an
 whenever no run is going. Taking turns relies on the file locking of the drive the archive is on,
 which some network drives do not provide.
 
+## An empty picture on the card
+
+A photo, clip or sound file of 0 bytes is a picture the camera did not finish writing, or a sign of
+a damaged card. There is nothing in it to copy, so it is not put in the archive, and the run does
+not end `SAFE TO FORMAT`, even though everything else on the card is in the archive:
+
+```
+  2026-09-05   35 files   35 copied
+
+EMPTY ON THE CARD. 1 file has nothing in it (0 bytes), so there was nothing of it to copy:
+  DCIM/100EOS5D/IMG_0113.CR2
+The camera did not finish writing a file like this, or the card is damaged. Recovery software can sometimes get it back, but only from a card that has not been formatted or written to since.
+
+DO NOT FORMAT THIS CARD YET. The empty file listed above can only be recovered from the card as it is now.
+All 35 other files are in the archive, read back from there and matched against the card.
+```
+
+The card says this on every run, with exit code 1. Once you have recovered the picture or given it
+up, the second line of the verdict is what tells you the rest is safe. Empty sidecars and the
+camera's own index files are not pictures and are treated like any other.
+
 ## When the card or the archive disappears part-way
 
 A failing file does not normally stop the run: the rest of the card is still copied. A card that is
@@ -303,7 +324,7 @@ it, as on the first run with this version.
 | Code | Meaning |
 | --- | --- |
 | 0 | Safe to format |
-| 1 | Not safe: at least one file is not proven to be in the archive, or the card or the archive disappeared part-way |
+| 1 | Not safe: at least one file is not proven to be in the archive, a picture on the card is empty, or the card or the archive disappeared part-way |
 | 2 | Did not start: wrong arguments, missing folder, the archive is a camera card, a start of day that differs from the archive's, archive drive too full, or no pictures found |
 | 130 | Stopped with Ctrl+C |
 

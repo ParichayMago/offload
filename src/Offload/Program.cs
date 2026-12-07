@@ -114,16 +114,17 @@ internal static class Program
                 seen => status.Show(() => $"Reading the card: {Report.Files(seen)}"), cancel, options.ClockCorrection);
             status.Clear();
 
-            if (card.FileCount == 0 && card.UnreadableFolders.Count == 0)
+            if (card.FileCount == 0 && card.UnreadableFolders.Count == 0 && card.Empty.Count == 0)
             {
                 output.WriteLine("No photos or videos were found on the card, so nothing was copied.");
                 return CouldNotStart;
             }
 
             var days = card.Shots.Select(s => s.Day).Distinct().Count();
-            output.WriteLine(
-                $"Found {Report.Files(card.FileCount)} to archive ({Report.Size(card.ByteCount)}) " +
-                $"from {(days == 1 ? "1 shooting day" : $"{days} shooting days")}.");
+            output.WriteLine(card.FileCount == 0
+                ? "Found nothing that can be archived."
+                : $"Found {Report.Files(card.FileCount)} to archive ({Report.Size(card.ByteCount)}) " +
+                  $"from {(days == 1 ? "1 shooting day" : $"{days} shooting days")}.");
             if (card.CameraIndexFiles.Count > 0)
                 output.WriteLine(
                     $"Not copying {(card.CameraIndexFiles.Count == 1 ? "1 index file" : $"{Report.Count(card.CameraIndexFiles.Count)} index files")} " +
@@ -157,7 +158,7 @@ internal static class Program
 
             // Only now, with pictures about to go in, is the start of day settled for good: a run that
             // never got this far must not decide it.
-            if (rememberDayStart)
+            if (rememberDayStart && card.FileCount > 0)
             {
                 try
                 {

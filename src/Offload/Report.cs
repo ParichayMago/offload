@@ -61,11 +61,32 @@ internal static class Report
         output.WriteLine("If the card that run was copying has not been run again since, run it again.");
     }
 
+    /// <summary>
+    /// Names the photos, clips and sound files that are empty on the card. The owner has to hear of them
+    /// before formatting: recovery software can only work on a card that is still as it was.
+    /// </summary>
+    private static void WriteEmpty(TextWriter output, IReadOnlyList<CardFile> empty, bool afterOtherLines)
+    {
+        if (empty.Count == 0)
+            return;
+
+        var one = empty.Count == 1;
+        if (afterOtherLines)
+            output.WriteLine();
+        output.WriteLine(
+            $"EMPTY ON THE CARD. {(one ? "1 file has nothing in it" : $"{Count(empty.Count)} files have nothing in them")} " +
+            $"(0 bytes), so there was nothing of {(one ? "it" : "them")} to copy:");
+        WriteList(output, empty.Select(f => f.RelativePath).ToList());
+        output.WriteLine(
+            "The camera did not finish writing a file like this, or the card is damaged. Recovery software can sometimes " +
+            "get it back, but only from a card that has not been formatted or written to since.");
+    }
+
     /// <summary>Prints what happened and the verdict.</summary>
     /// <param name="redated">Archive files whose impossible date was replaced by the card's.</param>
     /// <param name="stopped">Set when the run ended before the last file.</param>
     /// <param name="stillMissing">See <see cref="WriteStillMissing"/>.</param>
-    /// <returns>True when every file is proven to be in the archive.</returns>
+    /// <returns>True when every file is proven to be in the archive and none on the card is empty.</returns>
     public static bool Write(
         TextWriter output, CardContents card, IReadOnlyList<FileResult> results, IReadOnlyList<ArchiveWarning> warnings,
         IReadOnlyList<string> redated, EarlyStop? stopped, IReadOnlyList<string>? stillMissing = null)
@@ -73,6 +94,7 @@ internal static class Report
         stillMissing ??= Array.Empty<string>();
         var somethingAbove = results.Count > 0 || warnings.Count > 0 || redated.Count > 0
             || (stopped is null && card.LeftBehind.Count > 0);
+        var empty = card.Empty.Count;
 
         WriteDays(output, results);
         WriteFoundInside(output, results);
@@ -84,6 +106,7 @@ internal static class Report
             WriteLeftBehind(output, card.LeftBehind);
         WriteWarnings(output, warnings);
         WriteStillMissing(output, stillMissing, afterOtherLines: somethingAbove);
+        WriteEmpty(output, card.Empty, afterOtherLines: somethingAbove || stillMissing.Count > 0);
 
         var problems = results
             .Where(r => r.Outcome == Outcome.Failed)
@@ -95,7 +118,7 @@ internal static class Report
 
         if (stopped is not null)
         {
-            if (somethingAbove || stillMissing.Count > 0)
+            if (somethingAbove || stillMissing.Count > 0 || empty > 0)
                 output.WriteLine();
             WriteStopped(output, card, stopped, secured, problems);
             return false;
@@ -114,6 +137,21 @@ internal static class Report
 
         var one = results.Count == 1;
         var proof = $"{(one ? "is" : "are")} in the archive, read back from there and matched against the card.";
+        if (empty > 0)
+        {
+            // Everything that could be copied is safe, but formatting would end any chance of getting the rest back.
+            output.WriteLine(
+                $"DO NOT FORMAT THIS CARD YET. The empty {(empty == 1 ? "file" : "files")} listed above can only be recovered " +
+                "from the card as it is now.");
+            if (results.Count > 0)
+                output.WriteLine(
+                    $"{(one ? "The 1 other file" : $"All {Count(results.Count)} other files")} {proof}" +
+                    (card.LeftBehind.Count == 0 ? ""
+                        : $" The {Files(card.LeftBehind.Count)} listed above that {(card.LeftBehind.Count == 1 ? "was" : "were")} " +
+                          $"not copied {(card.LeftBehind.Count == 1 ? "is" : "are")} not in it."));
+            return false;
+        }
+
         output.WriteLine(card.LeftBehind.Count == 0
             ? $"SAFE TO FORMAT. {(one ? "The 1 file" : $"All {Files(results.Count)}")} {proof}"
             : $"SAFE TO FORMAT, unless you want the {Files(card.LeftBehind.Count)} listed above that " +

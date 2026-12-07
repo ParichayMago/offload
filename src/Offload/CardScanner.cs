@@ -27,13 +27,18 @@ internal sealed record UnreadableFolder(string RelativePath, string Reason);
 /// <param name="CameraIndexFiles">Not copied and never wanted; see <see cref="FileKinds.IsCameraIndex"/>.</param>
 /// <param name="LeftBehind">Not copied, but nothing we recognise: the owner should be told about each one.</param>
 /// <param name="ClockCorrected">True when the shots' days were worked out with a correction to the camera's clock.</param>
+/// <param name="Empty">
+/// Photos, clips and sound files of 0 bytes. There is nothing in them to copy, and what the camera meant
+/// to write may still be recoverable from the card, so they are not shots and the card is not safe to format.
+/// </param>
 internal sealed record CardContents(
     string Root,
     IReadOnlyList<Shot> Shots,
     IReadOnlyList<CardFile> CameraIndexFiles,
     IReadOnlyList<CardFile> LeftBehind,
     IReadOnlyList<UnreadableFolder> UnreadableFolders,
-    bool ClockCorrected)
+    bool ClockCorrected,
+    IReadOnlyList<CardFile> Empty)
 {
     public int FileCount => Shots.Sum(s => s.Files.Count);
     public long ByteCount => Shots.Sum(s => s.Files.Sum(f => f.File.Length));
@@ -61,6 +66,7 @@ internal sealed class CardScanner
     private readonly List<CardFile> _cameraIndexFiles = new();
     private readonly List<CardFile> _leftBehind = new();
     private readonly List<UnreadableFolder> _unreadable = new();
+    private readonly List<CardFile> _empty = new();
     private int _filesSeen;
 
     private CardScanner(string root, TimeSpan dayStarts, TimeSpan clockCorrection, Action<int>? progress, CancellationToken cancel)
@@ -83,7 +89,7 @@ internal sealed class CardScanner
         scanner.Visit(new DirectoryInfo(scanner._root));
         return new CardContents(
             scanner._root, scanner._shots, scanner._cameraIndexFiles, scanner._leftBehind, scanner._unreadable,
-            clockCorrection != TimeSpan.Zero);
+            clockCorrection != TimeSpan.Zero, scanner._empty);
     }
 
     private void Visit(DirectoryInfo folder)
@@ -116,8 +122,12 @@ internal sealed class CardScanner
         var cameraIndex = files.Where(f => FileKinds.IsCameraIndex(f.RelativePath)).ToList();
         _cameraIndexFiles.AddRange(cameraIndex);
 
-        var media = files.Except(cameraIndex).Where(f => FileKinds.IsMedia(Path.GetExtension(f.FullPath))).ToList();
-        var others = files.Except(cameraIndex).Except(media).ToList();
+        var allMedia = files.Except(cameraIndex).Where(f => FileKinds.IsMedia(Path.GetExtension(f.FullPath))).ToList();
+        var empty = allMedia.Where(f => f.Length == 0).ToList();
+        _empty.AddRange(empty);
+
+        var media = allMedia.Except(empty).ToList();
+        var others = files.Except(cameraIndex).Except(allMedia).ToList();
 
         var byStem = media
             .GroupBy(f => Stem(f), StringComparer.OrdinalIgnoreCase)

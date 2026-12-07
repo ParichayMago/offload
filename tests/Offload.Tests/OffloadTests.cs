@@ -1318,6 +1318,113 @@ public sealed class OffloadTests : IDisposable
     }
 
     [Fact]
+    public void An_empty_picture_on_the_card_is_named_and_the_card_is_not_called_safe_to_format()
+    {
+        _box.OnCard("DCIM/100EOS5D/IMG_0112.JPG", Saturday);
+        _box.OnCard("DCIM/100EOS5D/IMG_0113.CR2", Saturday, Array.Empty<byte>());
+        var jpeg = _box.OnCard("DCIM/100EOS5D/IMG_0113.JPG", Saturday);
+
+        var (exitCode, output) = _box.Offload();
+        var (laterExitCode, laterOutput) = _box.Offload();
+
+        var verdict = string.Join(Environment.NewLine, new[]
+        {
+            "",
+            "EMPTY ON THE CARD. 1 file has nothing in it (0 bytes), so there was nothing of it to copy:",
+            $"  {Path.Combine("DCIM", "100EOS5D", "IMG_0113.CR2")}",
+            "The camera did not finish writing a file like this, or the card is damaged. Recovery software can sometimes " +
+            "get it back, but only from a card that has not been formatted or written to since.",
+            "",
+            "DO NOT FORMAT THIS CARD YET. The empty file listed above can only be recovered from the card as it is now.",
+            "All 2 other files are in the archive, read back from there and matched against the card.",
+            "",
+        });
+        Assert.Equal(1, exitCode);
+        Assert.Contains("Found 2 files to archive", output);
+        Assert.Contains("  2026-06-13   2 files   2 copied", output);
+        Assert.EndsWith(verdict, output);
+        Assert.DoesNotContain("SAFE TO FORMAT", output);
+        Assert.Equal(1, laterExitCode);
+        Assert.Contains("  2026-06-13   2 files   2 already in the archive", laterOutput);
+        Assert.EndsWith(verdict, laterOutput);
+        Assert.Equal(new[] { "2026-06-13/IMG_0112.JPG", "2026-06-13/IMG_0113.JPG" }, _box.ArchiveListing());
+        Assert.Equal(jpeg, File.ReadAllBytes(_box.InArchive("2026-06-13", "IMG_0113.JPG")));
+    }
+
+    [Fact]
+    public void Empty_clips_are_named_too_and_what_else_was_left_behind_is_still_said()
+    {
+        _box.OnCard("DCIM/IMG_0001.JPG", Saturday);
+        _box.OnCard("DCIM/MVI_0002.MP4", Saturday, Array.Empty<byte>());
+        _box.OnCard("DCIM/IMG_0003.CR3", Saturday, Array.Empty<byte>());
+        _box.OnCard("NOTES/seating plan.pdf", Saturday);
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(1, exitCode);
+        Assert.Contains("EMPTY ON THE CARD. 2 files have nothing in them (0 bytes), so there was nothing of them to copy:", output);
+        Assert.Contains($"  {Path.Combine("DCIM", "MVI_0002.MP4")}", output);
+        Assert.Contains($"  {Path.Combine("DCIM", "IMG_0003.CR3")}", output);
+        Assert.EndsWith(
+            "DO NOT FORMAT THIS CARD YET. The empty files listed above can only be recovered from the card as it is now." +
+            Environment.NewLine +
+            "The 1 other file is in the archive, read back from there and matched against the card. " +
+            "The 1 file listed above that was not copied is not in it." + Environment.NewLine,
+            output);
+        Assert.DoesNotContain("SAFE TO FORMAT", output);
+        Assert.Equal(new[] { "2026-06-13/IMG_0001.JPG" }, _box.ArchiveListing());
+    }
+
+    [Fact]
+    public void A_card_holding_nothing_but_an_empty_picture_is_not_passed_off_as_having_no_pictures()
+    {
+        _box.OnCard("DCIM/IMG_0001.CR2", Saturday, Array.Empty<byte>());
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(1, exitCode);
+        Assert.DoesNotContain("No photos or videos were found", output);
+        Assert.Contains("Found nothing that can be archived.", output);
+        Assert.Contains("EMPTY ON THE CARD. 1 file has nothing in it", output);
+        Assert.EndsWith(
+            "DO NOT FORMAT THIS CARD YET. The empty file listed above can only be recovered from the card as it is now." +
+            Environment.NewLine,
+            output);
+        Assert.Empty(_box.ArchiveListing());
+        Assert.False(File.Exists(_box.InArchive("offload-settings.txt")));
+    }
+
+    [Fact]
+    public void An_empty_file_that_is_not_a_picture_or_clip_raises_no_alarm()
+    {
+        _box.OnCard("DCIM/IMG_0001.CR3", Saturday);
+        _box.OnCard("DCIM/IMG_0001.XMP", Saturday, Array.Empty<byte>());
+        _box.OnCard("DCIM/CANONMSC/M0100.CTG", Saturday, Array.Empty<byte>());
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("SAFE TO FORMAT. All 2 files are in the archive", output);
+        Assert.DoesNotContain("EMPTY", output);
+        Assert.Equal(new[] { "2026-06-13/IMG_0001.CR3", "2026-06-13/IMG_0001.XMP" }, _box.ArchiveListing());
+    }
+
+    [SkippableOnWindowsOrAsRootFact]
+    public void An_empty_picture_is_named_alongside_a_file_that_could_not_be_copied()
+    {
+        _box.OnCard("DCIM/IMG_0001.CR3", Saturday);
+        _box.OnCard("DCIM/IMG_0002.CR3", Saturday, Array.Empty<byte>());
+        _box.MakeUnreadable("DCIM/IMG_0001.CR3");
+
+        var (exitCode, output) = _box.Offload();
+
+        Assert.Equal(1, exitCode);
+        Assert.Contains("EMPTY ON THE CARD. 1 file has nothing in it", output);
+        Assert.Contains("DO NOT FORMAT THIS CARD. 1 item is not safely in the archive:", output);
+        Assert.DoesNotContain("SAFE TO FORMAT", output);
+    }
+
+    [Fact]
     public void A_copy_that_reads_back_differently_is_reported_and_not_kept()
     {
         _box.OnCard("DCIM/IMG_0001.CR3", Saturday);
